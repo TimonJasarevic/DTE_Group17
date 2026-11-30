@@ -5,3 +5,4 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 data/dataset_train.csv
+data/*.parquet
