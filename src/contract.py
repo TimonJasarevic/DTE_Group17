@@ -57,6 +57,7 @@ STATUS_WARMUP = "warmup"      # rows before START, published as fast as possible
 STATUS_RUNNING = "running"
 STATUS_GAP = "gap"            # inside a compressed gap
 STATUS_FINISHED = "finished"
+STATUS_STOPPED = "stopped"     # replay interrupted (Ctrl+C / docker stop)
 
 # --- Known failures (maintenance reports; Veloso et al. 2022) ---------------
 FAILURES = [

@@ -11,11 +11,21 @@ services:
       timeout: 5s
       retries: 5
 
-  app:
+  replay:
     build: .
-    command: python src/test.py
+    command: python src/replay.py
     environment:
       MQTT_HOST: mosquitto
+      # Override any of these in the shell, e.g.  REPLAY_SPEED=120 docker compose up
+      REPLAY_START: ${REPLAY_START:-2022-02-28T18:00:00}
+      REPLAY_END: ${REPLAY_END:-2022-03-01T02:00:00}
+      REPLAY_SPEED: ${REPLAY_SPEED:-60}
+      REPLAY_WARMUP_S: ${REPLAY_WARMUP_S:-1800}
+      GAP_THRESHOLD_S: ${GAP_THRESHOLD_S:-60}
+      GAP_COMPRESS_TO_S: ${GAP_COMPRESS_TO_S:-2}
+      PUBLISH_SENSORS: ${PUBLISH_SENSORS:-1}
+    volumes:
+      - ./data:/app/data:ro   # dataset stays on your machine, never in the image
     depends_on:
       mosquitto:
         condition: service_healthy
