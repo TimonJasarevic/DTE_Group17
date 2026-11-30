@@ -221,3 +221,6 @@ __marimo__/
 
 # data
 data/dataset_train.csv
+# derived data
+data/*.parquet
+.DS_Store
