@@ -221,3 +221,6 @@ __marimo__/
 
 # data
 data/dataset_train.csv
+# Locally trained ML artifacts
+ml/models/*.joblib
+ml/results/
