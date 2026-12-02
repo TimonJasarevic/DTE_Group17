@@ -1,0 +1,64 @@
+"""Student 2: embeddable physical APU schematic as a standalone HTML/SVG string.
+
+Student 1 owns hosting/Streamlit. Their dashboard can embed `render_apu_html(state)`.
+No JS/CDN/server dependencies, and all values are escaped before HTML rendering.
+The schematic is conceptual, not an engineering wiring or piping diagram.
+"""
+from __future__ import annotations
+from html import escape
+
+try:
+    from .state_model import APUState
+except ImportError:
+    from state_model import APUState
+
+
+def render_apu_html(state: APUState) -> str:
+    def text(value: object) -> str:
+        return escape(str(value))
+
+    mode = state.mode.value.replace('_', ' ').upper()
+    health = state.health.value.replace('_', ' ').upper()
+    warning_set = set(state.warnings)
+    compressor_color = '#e9a23b' if 'low_oil_level_signal' in warning_set else ('#1ba784' if mode in ('LOADED','UNLOADED') else '#8b9bb3')
+    reservoir_color = '#e9a23b' if 'low_pressure_signal' in warning_set else '#569dd6'
+    def number(sensor: str, suffix: str) -> str:
+        value = state.measurements.get(sensor)
+        return '—' if value is None else f'{value:.2f} {suffix}'
+    tower = 'Unknown' if state.active_dryer_tower is None else str(state.active_dryer_tower)
+    diagnostic_text = ', '.join(state.diagnostics) if state.diagnostics else 'None'
+    warning_text = ', '.join(state.warnings) if state.warnings else 'No active monitored warnings'
+    time = state.timestamp.isoformat() if state.timestamp else 'No replay data yet'
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+      body{{margin:0;background:#0f172a;color:#ecf3fa;font:15px system-ui,Arial,sans-serif}}
+      .wrap{{padding:22px;max-width:920px;margin:auto}}
+      .sub{{color:#a7bbcf;font-size:13px}} .stats{{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}}
+      .pill{{background:#1b2d42;border:1px solid #33506a;padding:9px 13px;border-radius:8px}}
+      svg{{max-width:100%;height:auto}} .box{{fill:#183049;stroke:#77a7ca;stroke-width:2}}
+      .label{{fill:#e9f4ff;font-size:18px;font-weight:650;text-anchor:middle}}
+      .reading{{fill:#b8d0df;font-size:14px;text-anchor:middle}}
+      .pipe{{stroke:#87c5e0;stroke-width:8;fill:none;stroke-linecap:round}}
+    </style></head><body><main class="wrap">
+    <h2>MetroPT · APU component view</h2><div class="sub">Historical replay time: {text(time)} — conceptual schematic, not to scale</div>
+    <div class="stats"><div class="pill">Compressor: <b>{text(mode)}</b></div><div class="pill">Monitored warnings: <b>{text(health)}</b></div><div class="pill">Dryer tower: <b>{text(tower)}</b></div></div>
+    <svg viewBox="0 0 890 310" role="img" aria-label="Compressor feeds air dryer, pneumatic panel, and reservoirs">
+      <path class="pipe" d="M190 135 H270 M460 135 H510 M680 135 H710"/>
+      <rect x="20" y="60" width="170" height="155" rx="15" class="box" style="stroke:{compressor_color}"/>
+      <rect x="270" y="60" width="190" height="155" rx="15" class="box"/>
+      <rect x="510" y="60" width="170" height="155" rx="15" class="box"/>
+      <rect x="710" y="60" width="165" height="155" rx="15" class="box" style="stroke:{reservoir_color}"/>
+      <text class="label" x="105" y="106">Compressor</text>
+      <text class="reading" x="105" y="144">Current: {text(number('Motor_Current','A'))}</text>
+      <text class="reading" x="105" y="173">Oil: {text(number('Oil_Temperature','°C'))}</text>
+      <text class="label" x="365" y="106">Air dryer</text>
+      <text class="reading" x="365" y="144">Tower {text(tower)}</text>
+      <text class="reading" x="365" y="173">DV: {text(number('DV_pressure','bar'))}</text>
+      <text class="label" x="595" y="106">Pneumatic</text>
+      <text class="reading" x="595" y="144">TP34: {text(number('TP34','bar'))}</text>
+      <text class="reading" x="595" y="173">Flow: {text(number('Flowmeter','m³/h'))}</text>
+      <text class="label" x="792" y="106">Reservoirs</text>
+      <text class="reading" x="792" y="144">{text(number('Reservoirs','bar'))}</text>
+      <text class="reading" x="792" y="173">LPS: {text(number('LPS',''))}</text>
+      <text x="20" y="274" fill="#ffd08a" font-size="15">Warnings: {text(warning_text)}</text>
+    </svg><p class="sub">Diagnostics: {text(diagnostic_text)} (observed duration: {state.uncertain_loaded_duration_s:.0f} seconds). Provisional observations, not fault diagnoses.</p><p class="sub">Blue lines indicate conceptual compressed-air flow. Grey indicates off or unknown; green indicates an operating compressor; amber means an active monitored warning.</p>
+    </main></body></html>'''
