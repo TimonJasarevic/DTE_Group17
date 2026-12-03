@@ -221,12 +221,12 @@ __marimo__/
 
 # data
 data/dataset_train.csv
-<<<<<<< HEAD
 # Locally trained ML artifacts
 ml/models/*.joblib
+ml/models/model_set.json
 ml/results/
-=======
 # derived data
 data/*.parquet
 .DS_Store
->>>>>>> origin/main
+
+data/MetroPT2.csv
