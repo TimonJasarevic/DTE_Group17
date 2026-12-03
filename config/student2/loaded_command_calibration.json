@@ -1,0 +1,39 @@
+{
+  "metric": "loaded_command_continuous_dwell_seconds",
+  "meaning": "DV_eletric=1 command duration, not verified compressor-loaded physical operation",
+  "source_periods": {
+    "baseline": [
+      "2022-01-01 00:00:00",
+      "2022-02-01 00:00:00"
+    ],
+    "calibration": [
+      "2022-02-01 00:00:00",
+      "2022-02-21 00:00:00"
+    ]
+  },
+  "evaluation_data_used": false,
+  "clean_screen": "COMP=1-DV_eletric, LPS=0, Oil_level=0, TP3>=7, finite current, 1s cadence; NOT independently verified healthy",
+  "quality": {
+    "baseline": {
+      "rows": 2223776,
+      "ineligible_rows": 10838,
+      "complete_dwells": 1977,
+      "censored_dwells": 44,
+      "time_gaps": 31
+    },
+    "calibration": {
+      "rows": 1440020,
+      "ineligible_rows": 25992,
+      "complete_dwells": 1391,
+      "time_gaps": 20,
+      "censored_dwells": 31
+    }
+  },
+  "january_n": 1977,
+  "february_n": 1391,
+  "january_median_s": 109.0,
+  "february_p99_s": 152.19999999999982,
+  "long_command_threshold_s": 327.0,
+  "status": "provisional_calibrated",
+  "limitation": "Command duration is not motor runtime; validate against maintenance logs and operating context before interpreting alerts."
+}
