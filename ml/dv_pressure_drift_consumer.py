@@ -19,12 +19,15 @@ except ImportError:
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 LOG=logging.getLogger('dv-pressure-drift')
 SNAPSHOT_TOPIC='metropt/apu/snapshot'
+CLOCK_TOPIC='metropt/replay/clock'
 OUTPUT_TOPIC='metropt/ml/data_drift/dv_pressure'
 
 class DriftConsumer:
     def __init__(self):
         config_path=Path(os.environ.get('DV_DRIFT_CONFIG','config/data_drift/dv_pressure_baseline.json'))
-        self.monitor=DVPressureDriftMonitor(json.loads(config_path.read_text(encoding='utf-8')))
+        self.config=json.loads(config_path.read_text(encoding='utf-8'))
+        self.monitor=DVPressureDriftMonitor(self.config)
+        self.status='awaiting_replay'
         self.count=0
         self.client=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,client_id='metropt-dv-pressure-drift')
         self.client.on_connect=self.on_connect
@@ -34,10 +37,21 @@ class DriftConsumer:
         if reason_code.is_failure:
             LOG.error('MQTT connection refused: %s',reason_code)
         else:
-            client.subscribe(SNAPSHOT_TOPIC,qos=0)
+            client.subscribe([(SNAPSHOT_TOPIC,0),(CLOCK_TOPIC,1)])
             LOG.info('Subscribed to %s',SNAPSHOT_TOPIC)
 
     def on_message(self,client,userdata,message):
+        if message.topic==CLOCK_TOPIC:
+            # A fresh (not retained) warmup/running message after a finished run = a NEW replay run.
+            # Start a fresh monitor; otherwise every snapshot of the new run would be rejected as
+            # "out of order" whenever its timestamps are earlier than the last run's.
+            status=json.loads(message.payload.decode('utf-8')).get('status')
+            if (not message.retain and status in ('warmup','running')
+                    and self.status in ('awaiting_replay','finished','stopped')):
+                self.monitor=DVPressureDriftMonitor(self.config)
+                LOG.info('New replay run started: drift monitor reset')
+            self.status=status
+            return
         if message.topic!=SNAPSHOT_TOPIC:
             return
         try:

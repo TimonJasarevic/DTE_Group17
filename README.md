@@ -38,8 +38,11 @@ docker compose up --build
 ```
 This starts six services: the MQTT broker (`mosquitto`), the historical replay (`replay`), the twin engine
 (`twin`, state machine + ontology), anomaly detection (`ml`), data-drift monitoring (`drift`) and the
-dashboard. Then open the dashboard at http://localhost:8501. The default replay shows 28 Feb 2022 18:00 to 1 Mar 02:00
-at 60x speed (~8 minutes), including the first reported failure (air leak in the air dryer, 21:53).
+dashboard. Then open the dashboard at http://localhost:8501. The default replay shows 28 Feb 2022 21:30 to 23:30
+at 30x speed (~4 minutes): normal operation, then the first reported failure (air leak in the air dryer,
+reported from 21:53). For a fresh run, always restart everything: `docker compose down`, then `docker compose up`.
+Keep the replay speed at 30x or lower: the ML scores at most ~60 snapshots per second, and the dashboard
+shows whether it is keeping up.
 
 Replay settings can be changed from the shell, for example:
 ```bash

@@ -1,15 +1,19 @@
 """Live dashboard for the MetroPT APU digital shadow (built with Streamlit).
 
-What it shows, top to bottom:
-  - status cards: where the replay is, compressor mode, warnings, ML verdict
-  - the APU component view (drawn by Role 2's render_apu_html) + an event log
-  - ML anomaly scores over time, with the reported failure period shaded red
-  - live sensor charts
-  - fidelity and drift indicators
+What it shows (one screen, organised as a story):
+  - top bar:   data time, replay status, and a tag when we're inside a reported failure
+  - left:      TWIN VERDICT  - what is the state now? (ML verdict, warnings, mode + component view)
+  - middle:    ANOMALY DETECTION - when did we notice? (ML scores over time)
+  - right:     EVENT LOG - what happened, in order
+  - below:     SENSORS - the raw evidence, and TRUST - fidelity and drift
+Colours: red/orange/green always mean status; chart lines use calm colours only.
 
 How it works: a background MQTT client collects incoming messages into a
 LiveData object. The page itself just redraws from that object once per second.
 The dashboard only READS from MQTT; it never changes anything in the twin.
+
+Layout: everything fits on one 1920x1080 screen, so you can see the whole twin at a glance
+(on a smaller screen/projector, zoom the browser out: Cmd/Ctrl and minus).
 
 Run it:   uv run streamlit run src/dashboard.py     -> opens http://localhost:8501
 Docker:   docker compose up dashboard
@@ -44,9 +48,15 @@ EVENT_LOG_SIZE = 100  # how many events we remember
 # (same as DECISION_THRESHOLD = -0.2 in ml/config.py, because anomaly_score = -decision_score).
 ML_ALERT_LINE = 0.2
 
-# Colours for status badges. The ML ones are the same as Role 3's SEVERITY_COLORS.
-GREEN, YELLOW, ORANGE, RED, GREY, BLUE = "#6b8e73", "#d6a52a", "#e47a28", "#c43b3b", "#5b6b80", "#569dd6"
+# Status colours (green = ok, yellow/orange = warning, red = alert); same meaning as Role 3's SEVERITY_COLORS.
+GREEN, YELLOW, ORANGE, RED, GREY, BLUE = "#3fb950", "#d29922", "#db6d28", "#f85149", "#8b949e", "#58a6ff"
+MUTED = "#7d8da3"  # secondary text
 SEVERITY_COLOURS = {"Normal": GREEN, "Weak": YELLOW, "Medium": ORANGE, "Critical": RED}
+# Chart lines use calm colours only, so red/orange/green always mean "status" on this page.
+LINE_COLOURS = ["#6aa9ff", "#4fd1c5", "#b794f4", "#a0aec0", "#90cdf4"]
+# ML models: the system model (looks at everything) strongest, air dryer (never flags) muted.
+MODEL_COLOURS = {"system": "#b794f4", "compressor": "#6aa9ff", "pneumatic_panel": "#4fd1c5", "air_dryer": "#64748b"}
+TOP_PANEL_HEIGHT = 400  # the three top panels get the same height, so they line up
 
 
 class LiveData:
@@ -89,6 +99,14 @@ class LiveData:
                           (c.TWIN_STATE_TOPIC, 0), (c.ML_ANOMALY_TOPIC, 0), (c.DATA_DRIFT_TOPIC, 0)])
 
     def on_message(self, client, userdata, message):
+        # If anything goes wrong with ONE message, skip it and keep going. Otherwise the
+        # error would stop the MQTT thread, and the whole dashboard would freeze.
+        try:
+            self.handle_message(message)
+        except Exception as error:
+            print(f"Dashboard skipped a message on {message.topic}: {error!r}", flush=True)
+
+    def handle_message(self, message):
         arrived = time.time()
         payload = json.loads(message.payload)
         with self.lock:
@@ -214,18 +232,22 @@ def nice(text):
     return str(text).replace("_", " ").capitalize()
 
 
+def tint(colour, alpha):
+    """'#f85149', 0.15  ->  'rgba(248,81,73,0.15)' (a see-through version of a colour)"""
+    r, g, b = int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)
+    return f"rgba({r},{g},{b},{alpha})"
+
+
 def badge(text, colour):
-    """A small coloured label, e.g. a green 'Normal' or a red 'Critical'."""
-    return (f'<span style="background:{colour};color:white;padding:2px 10px;border-radius:10px;'
-            f'font-size:0.85em;font-weight:600">{text}</span>')
+    """A small status label: coloured text on a lightly tinted background."""
+    return (f'<span style="background:{tint(colour, 0.15)};color:{colour};border:1px solid {tint(colour, 0.35)};'
+            f'padding:1px 9px;border-radius:6px;font-size:0.8rem;font-weight:600;white-space:nowrap">{text}</span>')
 
 
-def card(title, value_html, note=""):
-    """One status card for the top row."""
-    return (f'<div style="background:#1b2d42;border:1px solid #33506a;border-radius:10px;padding:10px 14px;'
-            f'min-height:88px"><div style="color:#a7bbcf;font-size:0.8em">{title}</div>'
-            f'<div style="font-size:1.25em;margin:4px 0">{value_html}</div>'
-            f'<div style="color:#a7bbcf;font-size:0.75em">{note}</div></div>')
+def status_value(text, colour, size="1.25rem"):
+    """A big status value with a coloured dot in front, e.g.  ● Critical"""
+    return (f'<span style="color:{colour};font-size:{size};font-weight:650;letter-spacing:-0.01em">'
+            f'<span style="font-size:0.7em;vertical-align:0.15em">●</span> {text}</span>')
 
 
 def seconds_between(ts1, ts2):
@@ -249,72 +271,150 @@ def failure_at(ts):
     return None
 
 
-def shade_failures(fig, first, last):
-    """Red background where a reported failure overlaps the time shown."""
+def shade_failures(fig, first, last, label=False):
+    """Light red background where a reported failure overlaps the time shown."""
     for failure in c.FAILURES:
         start, end = pd.Timestamp(failure["start"]), pd.Timestamp(failure["end"])
         if start <= last and end >= first:
-            fig.add_vrect(x0=max(start, first), x1=min(end, last), fillcolor=RED, opacity=0.15, line_width=0)
+            if label and start >= first:  # label at the start of the failure, only while it's visible
+                fig.add_vrect(x0=max(start, first), x1=min(end, last), fillcolor=RED, opacity=0.07, line_width=0,
+                              annotation_text="reported failure", annotation_position="top left",
+                              annotation_font=dict(color=RED, size=10))
+            else:
+                fig.add_vrect(x0=max(start, first), x1=min(end, last), fillcolor=RED, opacity=0.07, line_width=0)
 
 
-def style_chart(fig, title, unit, height=260):
-    fig.update_layout(title=title, yaxis_title=unit, height=height, template="plotly_dark",
-                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#13233a",
-                      margin=dict(l=10, r=10, t=40, b=10), legend=dict(orientation="h", y=-0.2),
-                      uirevision=title)  # keeps your zoom when the chart refreshes
+def section(label, question):
+    """Small heading above a block, e.g.  TWIN VERDICT  what is the state now?"""
+    st.markdown(f'<div class="sec">{label} <span>{question}</span></div>', unsafe_allow_html=True)
+
+
+def style_chart(fig, height, legend=True):
+    # Quiet charts: transparent background, faint grid, muted axes. Every chart gets the same
+    # margins and the legend sits ON TOP, so all plot areas have the same size and line up.
+    fig.update_layout(height=height, template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", font=dict(size=10, color=MUTED),
+                      margin=dict(l=4, r=4, t=24, b=4), showlegend=legend, hovermode="x unified",
+                      legend=dict(orientation="h", x=0, y=1.0, yanchor="bottom", font=dict(size=10, color="#9aa7b8")),
+                      uirevision="keep")  # keeps your zoom when the chart refreshes
+    fig.update_xaxes(tickformat="%H:%M", gridcolor="rgba(255,255,255,0.05)", zeroline=False, showline=False)
+    fig.update_yaxes(gridcolor="rgba(255,255,255,0.05)", zeroline=False, showline=False)
+
+
+def show_chart(fig, key):
+    st.plotly_chart(fig, key=key, config={"displayModeBar": False})  # no toolbar, keeps it clean
+
+
+# Page-wide styles. Also hides Streamlit's own menu/header ("Rerun" there only redraws the
+# page, it does NOT restart the replay).
+PAGE_STYLE = """
+<style>
+  [data-testid="stHeader"], [data-testid="stToolbar"], #MainMenu, footer {display: none;}
+  .block-container {padding: 1.4rem 2.2rem 0 2.2rem; max-width: 100%;}
+  [data-testid="stVerticalBlock"] {gap: 0.55rem;}
+  html, body {font-variant-numeric: tabular-nums;}   /* digits all the same width: numbers don't jump */
+  [class*="st-key-panel"] {background: #0f192b;}   /* every panel: a slightly lighter surface */
+  .sec {color: #9aa7b8; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.09em; margin-top: 0.3rem;}
+  .sec span {color: #5d6b80; font-weight: 500; letter-spacing: 0; text-transform: none; margin-left: 0.4rem;}
+  .kpi-label {color: #7d8da3; font-size: 0.72rem; font-weight: 500; margin-bottom: 4px;}
+  .kpi-note {color: #7d8da3; font-size: 0.72rem; margin-top: 3px; min-height: 1.1em;}
+  .chart-title {font-size: 0.82rem; font-weight: 600; color: #c9d4e2; margin-top: 2px;}
+  .chart-title span {color: #5d6b80; font-weight: 500;}
+  .tl {border-left: 1px solid #1e2a3d; margin: 4px 0 0 5px; padding-left: 16px;}
+  .tl-item {position: relative; margin: 0 0 10px 0; font-size: 0.83rem; line-height: 1.35;}
+  .tl-dot {position: absolute; left: -21px; top: 5px; width: 9px; height: 9px; border-radius: 50%;
+           box-shadow: 0 0 0 3px #0b1220;}
+  .tl-time {color: #5d6b80; font-size: 0.75rem; margin-right: 8px;}
+</style>
+"""
+
+# Restyle Role 2's component drawing to match this page (only colours/fonts/sizes via CSS,
+# their code is untouched): no scroll bar, no duplicate title/labels, quieter boxes and pipes.
+# Status colours (green compressor, amber warnings) are set inside their drawing and stay.
+COMPONENT_VIEW_STYLE = """
+  body {overflow: hidden; background: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;}
+  .wrap {padding: 0 4px; max-width: none;}
+  .wrap > h2, .wrap > .sub, .wrap > p.sub, .wrap > .stats {display: none;}
+  .box {fill: #111a2b; stroke: #2a3a52; stroke-width: 1.5;}
+  .label {fill: #e6edf5; font-size: 17px; font-weight: 600;}
+  .reading {fill: #8b9bb0; font-size: 14px;}
+  .pipe {stroke: #23476a; stroke-width: 6;}
+  svg text {font-family: inherit;}
+"""
+
+
+def kpi(label, value_html, note=""):
+    """One item in the verdict panel: small label, big value, small note."""
+    return (f'<div><div class="kpi-label">{label}</div><div>{value_html}</div>'
+            f'<div class="kpi-note">{note}</div></div>')
 
 
 # ---------------------------------------------------------------- page sections
-def show_header(data):
-    clock, twin, ml = data["clock"], data["twin"], data["ml"]
-    st.markdown("## MetroPT · APU digital shadow")
-    if clock:
-        st.caption(f"Replaying {clock['start'].replace('T', ' ')} → {clock['end'].replace('T', ' ')} "
-                   f"at {clock['speed']:g}× speed · broker {c.MQTT_HOST}:{c.MQTT_PORT}")
-    if not data["connected"]:
-        st.warning(f"Not connected to the broker at {c.MQTT_HOST}:{c.MQTT_PORT} (retrying…)")
-    elif clock is None:
-        st.info("Connected. Waiting for a replay: `docker compose up replay`")
+def show_top_bar(data):
+    clock = data["clock"]
+    left, right = st.columns([5, 6])
+    with left:
+        st.markdown('<div class="sec" style="margin:0">METROPT <span>Porto metro · air production unit</span></div>'
+                    '<div style="font-size:1.45rem;font-weight:650;letter-spacing:-0.02em">APU digital shadow</div>',
+                    unsafe_allow_html=True)
+    with right:
+        if not data["connected"]:
+            st.warning(f"Not connected to the broker at {c.MQTT_HOST}:{c.MQTT_PORT} (retrying…)")
+            return
+        if clock is None:
+            st.info("Connected. Waiting for a replay: `docker compose up replay`")
+            return
+        status = clock["status"]
+        status_colour = {c.STATUS_RUNNING: GREEN, c.STATUS_WARMUP: YELLOW, c.STATUS_GAP: YELLOW}.get(status, GREY)
+        parts = []
+        failure = failure_at(clock["replay_ts"])
+        if failure:
+            # Ground truth from the maintenance reports. The twin itself never sees this.
+            parts.append(badge(f"⚑ reported failure: {failure['label'].lower()} · ground truth, not seen by the twin", RED))
+        parts.append(badge(f"{nice(status)} · {clock['speed']:g}×", status_colour))
+        parts.append(f'<span style="font-size:1.35rem;font-weight:600;letter-spacing:-0.01em">'
+                     f'{clock["replay_ts"][11:19]}</span> <span style="color:{MUTED};font-size:0.8rem">'
+                     f'{clock["replay_ts"][:10]}</span>')
+        st.markdown('<div style="text-align:right;padding-top:0.5rem">' + " &nbsp; ".join(parts) + "</div>",
+                    unsafe_allow_html=True)
 
-    data_time = clock["replay_ts"] if clock else None
-    status = clock["status"] if clock else None
-    status_colour = {c.STATUS_RUNNING: GREEN, c.STATUS_WARMUP: YELLOW, c.STATUS_GAP: YELLOW}.get(status, GREY)
-    mode = twin["mode"] if twin else None
-    health = twin["health"] if twin else None
-    consensus = ml.get("consensus", {}) if ml else {}
 
-    cols = st.columns(5)
-    cols[0].markdown(card("Data time", data_time.replace("T", " ") if data_time else "—",
-                          "time inside the dataset"), unsafe_allow_html=True)
-    cols[1].markdown(card("Replay", badge(nice(status), status_colour),
-                          f"{clock['speed']:g}× real time" if clock else ""), unsafe_allow_html=True)
-    cols[2].markdown(card("Compressor mode", badge(nice(mode), BLUE if mode not in (None, "unknown") else GREY),
-                          "from the twin's state machine"), unsafe_allow_html=True)
-    cols[3].markdown(card("Monitored warnings", badge(nice(health), ORANGE if health == "warning" else
-                                                      GREEN if health == "no_active_warnings" else GREY),
-                          ", ".join(nice(w) for w in twin["warnings"]) if twin else ""), unsafe_allow_html=True)
-    if consensus.get("ready"):
-        severity = consensus["severity"]
-        cols[4].markdown(card("ML verdict", badge(severity, SEVERITY_COLOURS.get(severity, GREY)),
-                              f"{consensus['score']} of the models agree"), unsafe_allow_html=True)
-    else:
-        cols[4].markdown(card("ML verdict", badge("Warming up" if ml else "—", GREY),
-                              "needs 30 min of data first" if ml else "waiting for ML"), unsafe_allow_html=True)
-
-    failure = failure_at(data_time)
-    if failure:
-        # Ground truth from the maintenance reports. The twin itself never sees this.
-        st.error(f"Reported failure period: **{failure['label']}** ({failure['start'][11:16]} → "
-                 f"{failure['end'].replace('T', ' ')[:16]}). From the maintenance reports, "
-                 "shown for evaluation only: the twin does not see this.")
+def show_verdict(twin, ml):
+    section("TWIN VERDICT", "what is the state now?")
+    with st.container(border=True, height=TOP_PANEL_HEIGHT, key="panel_verdict"):
+        consensus = ml.get("consensus", {}) if ml else {}
+        if consensus.get("ready"):
+            severity = consensus["severity"]
+            ml_value = status_value(severity, SEVERITY_COLOURS.get(severity, GREY), size="1.55rem")
+            ml_note = f"{consensus['score']} of 4 models agree"
+        else:
+            ml_value = status_value("Warming up" if ml else "—", GREY, size="1.55rem")
+            ml_note = "needs 30 min of data" if ml else ""
+        mode = twin["mode"] if twin else None
+        health = twin["health"] if twin else None
+        tower = twin["active_dryer_tower"] if twin else None
+        health_colour = ORANGE if health == "warning" else GREEN if health == "no_active_warnings" else GREY
+        items = [
+            kpi("ML anomaly verdict", ml_value, ml_note),
+            kpi("Monitored warnings", status_value("Warning" if health == "warning" else "None" if health else "—",
+                                                    health_colour),
+                ", ".join(nice(w) for w in twin["warnings"]) if twin and twin["warnings"] else "no active warnings"),
+            kpi("Compressor mode", status_value(nice(mode), BLUE if mode not in (None, "unknown") else GREY),
+                "from the state machine"),
+            kpi("Dryer tower", status_value(str(tower) if tower is not None else "—", BLUE), "active tower"),
+        ]
+        st.markdown('<div style="display:grid;grid-template-columns:1.3fr 1fr 1fr 0.7fr;gap:10px;margin-bottom:4px">'
+                    + "".join(items) + "</div>", unsafe_allow_html=True)
+        show_component_view(twin)
 
 
 def show_component_view(twin):
     if not HAVE_COMPONENT_VIEW:
-        st.info("Component view: needs Role 2's apu_visualization.py")
+        st.caption("Component view needs Role 2's apu_visualization.py")
         return
     if not twin:
-        st.info("Component view appears once the twin engine publishes its state.")
+        st.caption("Component view appears once the twin engine publishes its state.")
         return
     # render_apu_html expects an APUState object, so we rebuild one from the twin state message.
     state = APUState(
@@ -329,118 +429,142 @@ def show_component_view(twin):
         diagnostics=tuple(twin["diagnostics"]),
         uncertain_loaded_duration_s=twin["diagnostic_duration_s"] or 0.0,
     )
-    st.iframe(render_apu_html(state), height=470)
-
-
-def show_event_log(events, twin):
-    st.markdown("#### Event log")
-    if not events:
-        st.caption("Things the twin notices (mode changes, warnings, ML verdicts, drift) appear here.")
-    else:
-        lines = [f'<div style="margin:3px 0"><span style="color:#a7bbcf;font-family:monospace">{ts[11:19]}</span> '
-                 f'<span style="color:{colour}">●</span> {text}</div>' for ts, text, colour, extra in events[:14]]
-        st.markdown("".join(lines), unsafe_allow_html=True)
-    if twin and twin["diagnostics"]:
-        st.caption("Current diagnostics: " + ", ".join(nice(d) for d in twin["diagnostics"]))
+    html = render_apu_html(state)
+    # Its built-in "ML predictions" box is left out: the ML has its own panel on this page.
+    html = html.replace("<h3>ML predictions</h3><p>Awaiting model results</p>", "")
+    html = html.replace("</style>", COMPONENT_VIEW_STYLE + "</style>", 1)
+    st.iframe(html, height=290)
 
 
 def show_ml(ml_rows, ml, rows):
-    st.markdown("#### Anomaly detection (ML)")
-    if not ml_rows:
-        st.caption(f"Not available yet (waiting for {c.ML_ANOMALY_TOPIC}).")
-        return
-    times = pd.to_datetime([ts for ts, result in ml_rows])
-    fig = go.Figure()
-    for name in ml["models"]:
-        scores = [result["models"][name]["anomaly_score"] for ts, result in ml_rows]
-        fig.add_trace(go.Scatter(x=times, y=scores, name=name.replace("_", " "), mode="lines"))
-    fig.add_hline(y=ML_ALERT_LINE, line_dash="dash", line_color=RED,
-                  annotation_text="alert line", annotation_font_color=RED)
-    shade_failures(fig, times[0], times[-1])
-    style_chart(fig, "Anomaly score per model (above the dashed line = flagged)", "score", height=300)
-    st.plotly_chart(fig, key="ml_scores")
+    section("ANOMALY DETECTION", "when did we notice?")
+    with st.container(border=True, height=TOP_PANEL_HEIGHT, key="panel_ml"):
+        if not ml_rows:
+            st.caption(f"Not available yet (waiting for {c.ML_ANOMALY_TOPIC}).")
+            return
+        times = pd.to_datetime([ts for ts, result in ml_rows])
+        fig = go.Figure()
+        for name in ml["models"]:
+            scores = [result["models"][name]["anomaly_score"] for ts, result in ml_rows]
+            colour = MODEL_COLOURS.get(name, GREY)
+            # The system model (looks at all sensors) is the main line: thicker, with a soft fill.
+            main = name == "system"
+            fig.add_trace(go.Scatter(x=times, y=scores, name=name.replace("_", " "), mode="lines",
+                                     line=dict(color=colour, width=2.4 if main else 1.3),
+                                     fill="tozeroy" if main else None, fillcolor=tint(colour, 0.08) if main else None))
+        # above this line a model flags an anomaly (the only red line on the chart)
+        fig.add_hline(y=ML_ALERT_LINE, line_dash="dot", line_color=RED, line_width=1.2,
+                      annotation_text="alert line", annotation_position="bottom right",
+                      annotation_font=dict(color=RED, size=10))
+        shade_failures(fig, times[0], times[-1], label=True)
+        st.markdown('<div class="chart-title">Anomaly score per model <span>· above the red line = flagged</span></div>',
+                    unsafe_allow_html=True)
+        style_chart(fig, height=300)
+        show_chart(fig, "ml_scores")
 
-    # Is the ML keeping up? Compare its latest data time with the latest sensor data time.
-    if rows:
-        behind = (pd.Timestamp(rows[-1][0]) - pd.Timestamp(ml["timestamp"])).total_seconds()
-        st.caption(f"ML is {behind:.0f} data-seconds behind the sensors"
-                   + (" (keeping up)" if behind <= 5 else " (falling behind: try a lower replay speed)"))
+        # Is the ML keeping up? Compare its latest data time with the latest sensor data time.
+        if rows:
+            behind = (pd.Timestamp(rows[-1][0]) - pd.Timestamp(ml["timestamp"])).total_seconds()
+            if behind <= 5:
+                st.markdown(f'<div class="kpi-note">{badge("live", GREEN)} &nbsp;ML is keeping up with the sensors</div>',
+                            unsafe_allow_html=True)
+            else:
+                st.markdown(f'<div class="kpi-note">{badge("lagging", ORANGE)} &nbsp;ML is {behind:.0f} data-seconds '
+                            f'behind the sensors: try a lower replay speed</div>', unsafe_allow_html=True)
+
+
+def show_event_log(events):
+    section("EVENT LOG", "what happened?")
+    with st.container(border=True, height=TOP_PANEL_HEIGHT, key="panel_events"):  # scrolls inside if long
+        if not events:
+            st.caption("What the twin notices (mode changes, warnings, ML verdicts, drift) appears here.")
+            return
+        items = []
+        for ts, text, colour, extra in events:
+            # Routine things (mode changes, replay status) are quiet; alerts stand out in colour.
+            routine = colour in (BLUE, GREY)
+            text_style = "color:#8b9bb0" if routine else f"color:{colour};font-weight:600"
+            dot = "#3a4a63" if routine else colour
+            items.append(f'<div class="tl-item"><span class="tl-dot" style="background:{dot}"></span>'
+                         f'<span class="tl-time">{ts[11:19]}</span><span style="{text_style}">{text}</span></div>')
+        st.markdown('<div class="tl">' + "".join(items) + "</div>", unsafe_allow_html=True)
 
 
 def sensor_chart(frame, columns, title, unit, step=False):
+    st.markdown(f'<div class="chart-title">{title} <span>· {unit}</span></div>', unsafe_allow_html=True)
     fig = go.Figure()
-    for name in columns:
+    for colour, name in zip(LINE_COLOURS, columns):
         fig.add_trace(go.Scatter(x=frame.index, y=frame[name], name=name, mode="lines",
-                                 line_shape="hv" if step else "linear"))  # "hv" = steps, for 0/1 signals
+                                 line=dict(color=colour, width=1.3, shape="hv" if step else "linear")))
     shade_failures(fig, frame.index[0], frame.index[-1])
-    style_chart(fig, title, unit)
-    st.plotly_chart(fig, key=title)
+    style_chart(fig, height=190, legend=len(columns) > 1)
+    show_chart(fig, title)
 
 
 def show_sensor_charts(rows):
-    st.markdown("#### Live sensors")
+    section("SENSORS", "the raw evidence, last 30 min of data")
     if not rows:
         st.caption("No sensor data yet.")
         return
     times = pd.to_datetime([ts for ts, values in rows])
     frame = pd.DataFrame([values for ts, values in rows], index=times)
-    left, right = st.columns(2)
-    with left:
-        sensor_chart(frame, ["TP2", "TP3", "H1", "Reservoirs", "DV_pressure"], "Pressures", "bar")
-        sensor_chart(frame, ["Oil_temperature"], "Oil temperature", "°C")
-    with right:
-        sensor_chart(frame, ["Motor_current"], "Motor current", "A")
-        sensor_chart(frame, ["COMP", "DV_eletric", "LPS", "Oil_level"], "Key digital signals", "0/1", step=True)
-    st.caption(f"Last {len(frame):,} data seconds. Red area = reported failure period.")
+    with st.container(border=True, key="panel_sensors"):
+        cols = st.columns(4, gap="large")
+        with cols[0]:
+            sensor_chart(frame, ["TP2", "TP3", "H1", "Reservoirs", "DV_pressure"], "Pressures", "bar")
+        with cols[1]:
+            sensor_chart(frame, ["Motor_current"], "Motor current", "A")
+        with cols[2]:
+            sensor_chart(frame, ["Oil_temperature"], "Oil temperature", "°C")
+        with cols[3]:
+            sensor_chart(frame, ["COMP", "DV_eletric", "LPS", "Oil_level"], "Key digital signals", "0/1", step=True)
+
+
+def trust_card(title, badge_html, detail):
+    with st.container(border=True, key="panel_trust_" + title.split()[0].lower()):
+        st.markdown(f'<div style="display:flex;justify-content:space-between;align-items:center">'
+                    f'<span style="font-weight:600;font-size:0.9rem">{title}</span><span>{badge_html}</span></div>'
+                    f'<div class="kpi-note" style="margin-top:6px">{detail}</div>', unsafe_allow_html=True)
 
 
 def show_fidelity_and_drift(data):
-    st.markdown("#### Fidelity and drift")
-    col1, col2, col3 = st.columns(3)
+    section("TRUST", "can we believe what we see?")
     twin, drift = data["twin"], data["drift"]
+    col1, col2, col3 = st.columns(3)
 
     with col1:
-        st.markdown("**Sensor & temporal fidelity**")
         ok = data["missing"] == 0 and data["duplicates"] == 0
-        st.markdown(badge("no data lost" if ok else "data lost", GREEN if ok else RED), unsafe_allow_html=True)
-        st.markdown(f"Rows received: **{data['received']:,}** · missing: **{data['missing']}** · "
-                    f"duplicates: **{data['duplicates']}**  \n"
-                    f"Scheduling error (ms): {timing_summary(data['scheduling_errors_ms'])}  \n"
-                    f"Delivery lag (ms): {timing_summary(data['lags_ms'])}")
-        gap = data["last_gap"]
-        if gap:
-            st.caption(f"Last compressed gap: {gap['from']} → {gap['to']} "
-                       f"({gap['duration_s'] / 3600:.1f} h replayed as {gap['compressed_to_s']:g} s)")
+        trust_card("Sensor & temporal fidelity", badge("no data lost" if ok else "data lost", GREEN if ok else RED),
+                   f"{data['received']:,} rows · {data['missing']} missing · {data['duplicates']} duplicates · "
+                   f"send-time error {timing_summary(data['scheduling_errors_ms'])} ms")
 
     with col2:
-        st.markdown("**Representation fidelity**")
         if twin:
             issues = twin["fidelity_issues"]
-            st.markdown(badge("consistent" if not issues else "inconsistency", GREEN if not issues else ORANGE),
-                        unsafe_allow_html=True)
-            st.markdown(f"Snapshots checked: **{twin['fidelity_checked_snapshots']:,}**  \n"
-                        f"Current rule inconsistencies: **{', '.join(nice(i) for i in issues) or 'none'}**")
+            trust_card("Representation fidelity",
+                       badge("consistent" if not issues else "inconsistency", GREEN if not issues else ORANGE),
+                       f"{twin['fidelity_checked_snapshots']:,} snapshots checked against the operating rules · "
+                       f"now: {', '.join(nice(i) for i in issues) or 'no rule broken'}")
         else:
-            st.caption("Waiting for the twin engine.")
+            trust_card("Representation fidelity", badge("—", GREY), "Waiting for the twin engine.")
 
     with col3:
-        st.markdown("**Drift**")
-        if twin:
-            alerts = twin["drift"]["alerts"]
-            st.markdown(f"State transitions: {badge(', '.join(nice(a) for a in alerts) or 'normal', ORANGE if alerts else GREEN)}",
-                        unsafe_allow_html=True)
+        alerts = twin["drift"]["alerts"] if twin else []
+        state_badge = badge(", ".join(nice(a) for a in alerts) or "normal", ORANGE if alerts else GREEN) if twin else badge("—", GREY)
         if drift and drift.get("status") == "evaluated":
             detected = drift["drift_detected"]
-            st.markdown(f"Data drift (DV_pressure): {badge('DRIFT' if detected else 'no drift', RED if detected else GREEN)}",
-                        unsafe_allow_html=True)
-            st.caption(f"10-min mean shift {drift['rolling_adjusted_mean_bar']:+.3f} bar "
-                       f"(limit ±{drift['threshold_abs_adjusted_mean_bar']:.3f})")
+            data_badge = badge("DRIFT" if detected else "no drift", RED if detected else GREEN)
+            detail = (f"DV_pressure 10-min mean shift {drift['rolling_adjusted_mean_bar']:+.3f} bar "
+                      f"(limit ±{drift['threshold_abs_adjusted_mean_bar']:.3f})")
         else:
-            st.markdown("Data drift (DV_pressure): waiting for first check")
+            data_badge, detail = badge("waiting", GREY), "Data drift: waiting for the first 10-minute check."
+        trust_card("Drift", f'<span style="color:{MUTED};font-size:0.75rem">transitions</span> {state_badge} &nbsp;'
+                            f'<span style="color:{MUTED};font-size:0.75rem">data</span> {data_badge}', detail)
 
 
 # ---------------------------------------------------------------- the page
 st.set_page_config(page_title="MetroPT digital shadow", layout="wide")
+st.markdown(PAGE_STYLE, unsafe_allow_html=True)
 live_data = get_live_data()
 
 
@@ -448,13 +572,14 @@ live_data = get_live_data()
 @st.fragment(run_every=1.0)
 def live_page():
     data = live_data.copy()
-    show_header(data)
-    left, right = st.columns([3, 2])
+    show_top_bar(data)
+    left, middle, right = st.columns([4, 4, 2.2], gap="medium")
     with left:
-        show_component_view(data["twin"])
+        show_verdict(data["twin"], data["ml"])
+    with middle:
+        show_ml(data["ml_rows"], data["ml"], data["rows"])
     with right:
-        show_event_log(data["events"], data["twin"])
-    show_ml(data["ml_rows"], data["ml"], data["rows"])
+        show_event_log(data["events"])
     show_sensor_charts(data["rows"])
     show_fidelity_and_drift(data)
 

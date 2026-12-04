@@ -27,9 +27,11 @@ services:
     environment:
       MQTT_HOST: mosquitto
       # Override in the shell, e.g.  REPLAY_SPEED=120 docker compose up
-      REPLAY_START: ${REPLAY_START:-2022-02-28T18:00:00}
-      REPLAY_END: ${REPLAY_END:-2022-03-01T02:00:00}
-      REPLAY_SPEED: ${REPLAY_SPEED:-60}
+      # Default = the demo: 21:30-23:30 on 28 Feb (failure 1 reported from 21:53), ~4 min at 30x.
+      REPLAY_START: ${REPLAY_START:-2022-02-28T21:30:00}
+      REPLAY_END: ${REPLAY_END:-2022-02-28T23:30:00}
+      REPLAY_SPEED: ${REPLAY_SPEED:-30}   # keep <= 30: the ML scores ~60 snapshots/s at most
+      REPLAY_STARTUP_DELAY_S: ${REPLAY_STARTUP_DELAY_S:-10}   # let twin + ML start listening first
       REPLAY_WARMUP_S: ${REPLAY_WARMUP_S:-1800}
       GAP_THRESHOLD_S: ${GAP_THRESHOLD_S:-60}
       COMPRESS_GAPS: ${COMPRESS_GAPS:-0}   # 1 = shorten long stops (demo only, breaks the timing rule)

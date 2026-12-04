@@ -1,10 +1,18 @@
-# Dashboard colours: dark theme, matching Role 2's component view.
+# Dashboard look: a calm dark theme, one font (Inter), subtle borders and rounded corners.
 [theme]
 base = "dark"
-backgroundColor = "#0f172a"
-secondaryBackgroundColor = "#1b2d42"
-textColor = "#ecf3fa"
-primaryColor = "#569dd6"
+backgroundColor = "#0b1220"
+secondaryBackgroundColor = "#111a2b"
+textColor = "#e6edf5"
+primaryColor = "#58a6ff"
+borderColor = "#1e2a3d"
+baseRadius = "12px"
+# Inter is loaded from Google Fonts; without internet the browser falls back to its default font.
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+
+[client]
+toolbarMode = "viewer"   # hide developer menu items
 
 [browser]
 gatherUsageStats = false

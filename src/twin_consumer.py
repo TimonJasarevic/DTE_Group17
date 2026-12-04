@@ -39,11 +39,7 @@ def load_json(path):
 
 class TwinSubscriber:
     def __init__(self):
-        self.processor = TwinProcessor(
-            offset=os.getenv('METROPT_TIMESTAMP_OFFSET', '+00:00'),
-            mode_config=load_json(os.getenv('MODE_CALIBRATION', 'config/student2/drift_calibration_pre_replay.json')),
-            command_config=load_json(os.getenv('COMMAND_CALIBRATION', 'config/student2/loaded_command_calibration.json')),
-        )
+        self.processor = self.new_processor()
         self.output = Path(os.getenv('TWIN_PREVIEW_DIR', 'output/student2/live'))
         self.write_preview = os.getenv('TWIN_WRITE_PREVIEW', '1') == '1'
         self.write_graph = os.getenv('TWIN_WRITE_RDF', '0') == '1'
@@ -58,6 +54,14 @@ class TwinSubscriber:
         self.client.on_connect = self.on_connect
         self.client.on_message = self.on_message
         self.client.on_disconnect = self.on_disconnect
+
+    def new_processor(self):
+        """A fresh twin state (also used when a new replay run starts)."""
+        return TwinProcessor(
+            offset=os.getenv('METROPT_TIMESTAMP_OFFSET', '+00:00'),
+            mode_config=load_json(os.getenv('MODE_CALIBRATION', 'config/student2/drift_calibration_pre_replay.json')),
+            command_config=load_json(os.getenv('COMMAND_CALIBRATION', 'config/student2/loaded_command_calibration.json')),
+        )
 
     def on_connect(self, client, userdata, flags, reason_code, properties):
         if reason_code.is_failure:
@@ -74,7 +78,17 @@ class TwinSubscriber:
         try:
             payload = json.loads(message.payload.decode('utf-8'))
             if message.topic == c.CLOCK_TOPIC:
-                self.latest_status = str(payload.get('status', 'unknown'))
+                status = str(payload.get('status', 'unknown'))
+                # A fresh (not retained) warmup/running message after a finished run means a NEW
+                # replay run. Start from a clean state; otherwise every snapshot of the new run
+                # would be ignored as "old" whenever its row numbers are lower than the last run's.
+                new_run = (not message.retain and status in (c.STATUS_WARMUP, c.STATUS_RUNNING)
+                           and self.latest_status in ('awaiting_replay', c.STATUS_FINISHED, c.STATUS_STOPPED))
+                if new_run:
+                    self.processor = self.new_processor()
+                    self.last_signature = None
+                    LOG.info('New replay run started: twin state reset')
+                self.latest_status = status
                 if self.latest_status in (c.STATUS_FINISHED, c.STATUS_STOPPED) and self.processor.last_result:
                     self.publish(self.processor.last_result, force=True)
                 return

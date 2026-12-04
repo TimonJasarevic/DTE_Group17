@@ -32,14 +32,17 @@ import contract as c
 
 # ---- Settings (environment variable, or the default demo values) -------------
 DATA_FILE = os.environ.get("REPLAY_DATA", "data/metropt.parquet")
-START = pd.Timestamp(os.environ.get("REPLAY_START", "2022-02-28T18:00:00"))
-END = pd.Timestamp(os.environ.get("REPLAY_END", "2022-03-01T02:00:00"))
-SPEED = float(os.environ.get("REPLAY_SPEED", "60"))          # data seconds per real second
+# Default = the demo: 30 min of normal operation, then failure 1 (air leak, reported from 21:53).
+START = pd.Timestamp(os.environ.get("REPLAY_START", "2022-02-28T21:30:00"))
+END = pd.Timestamp(os.environ.get("REPLAY_END", "2022-02-28T23:30:00"))
+# 30x: the ML can score ~60 snapshots per second at most, so 30x leaves it room to keep up.
+SPEED = float(os.environ.get("REPLAY_SPEED", "30"))          # data seconds per real second
 WARMUP_SECONDS = int(os.environ.get("REPLAY_WARMUP_S", "1800"))  # history sent before START
 GAP_THRESHOLD = float(os.environ.get("GAP_THRESHOLD_S", "60"))   # what counts as a "long stop"
 COMPRESS_GAPS = os.environ.get("COMPRESS_GAPS", "0") == "1"      # 1 = shorten long stops (demo only)
 GAP_REPLAY_TIME = float(os.environ.get("GAP_COMPRESS_TO_S", "2"))  # how long a shortened stop takes
 PUBLISH_SENSORS = os.environ.get("PUBLISH_SENSORS", "1") != "0"  # 0 = only send snapshots
+STARTUP_DELAY = float(os.environ.get("REPLAY_STARTUP_DELAY_S", "0"))  # wait before the first message
 
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"  # e.g. 2022-02-28T21:53:00
 
@@ -94,6 +97,11 @@ def main():
           f"long stops {'shortened' if COMPRESS_GAPS else 'replayed in full'}", flush=True)
 
     client = connect_to_broker()
+    if STARTUP_DELAY > 0:
+        # In Docker all services start together; give the twin and ML a moment to load
+        # and subscribe, so they don't miss the start of the replay.
+        print(f"Waiting {STARTUP_DELAY:g} s for the other services to start listening...", flush=True)
+        time.sleep(STARTUP_DELAY)
 
     # The clock message tells everyone where the replay is. It's "retained",
     # so a dashboard that starts later still gets the latest one right away.
