@@ -39,6 +39,8 @@ services:
       MQTT_HOST: mosquitto
     ports:
       - "8501:8501"   # open http://localhost:8501 in your browser
+    volumes:
+      - ./.streamlit:/app/.streamlit:ro   # dashboard colours (dark theme)
     depends_on:
       mosquitto:
         condition: service_healthy

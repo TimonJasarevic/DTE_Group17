@@ -1,0 +1,10 @@
+# Dashboard colours: dark theme, matching Role 2's component view.
+[theme]
+base = "dark"
+backgroundColor = "#0f172a"
+secondaryBackgroundColor = "#1b2d42"
+textColor = "#ecf3fa"
+primaryColor = "#569dd6"
+
+[browser]
+gatherUsageStats = false
