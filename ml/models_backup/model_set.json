@@ -1,0 +1,9 @@
+{
+  "models": {
+    "pneumatic_panel": "PneumaticPanel_1",
+    "air_dryer": "AirDryer_1",
+    "compressor": "Compressor_1",
+    "system": "System-wide"
+  },
+  "excluded_features": []
+}

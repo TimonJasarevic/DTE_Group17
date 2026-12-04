@@ -3,10 +3,8 @@
 #
 #   replay ──► mosquitto (MQTT broker) ──► twin, ml, drift ──► mosquitto ──► dashboard
 #
-# Before the first run (once): data/dataset_train.csv in place, then
-#   uv run python src/prepare_data.py                    -> data/metropt.parquet (replay)
-#   uv run python -m ml.train                            -> ml/models/ (ML service; skip if models are committed)
-# (The drift baseline config/data_drift/dv_pressure_baseline.json is in the repo.)
+# Before the first run: put the MetroPT CSV at data/dataset_train.csv. That's all.
+# The "setup" service then creates data/metropt.parquet and trains the ML models (first run only).
 
 services:
   mosquitto:            # the MQTT broker: every other service talks only to this
@@ -20,6 +18,13 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  setup:                # one-time preparation: Parquet file + ML models (skipped when they exist)
+    build: .
+    command: python src/setup_data.py
+    volumes:
+      - ./data:/app/data             # reads the CSV, writes metropt.parquet
+      - ./ml/models:/app/ml/models   # writes the trained models
 
   replay:               # Role 1: plays the dataset back as live sensor data
     build: .
@@ -40,6 +45,8 @@ services:
     volumes:
       - ./data:/app/data:ro   # dataset stays on your machine, never in the image
     depends_on:
+      setup:
+        condition: service_completed_successfully   # needs data/metropt.parquet
       mosquitto:
         condition: service_healthy
       twin:
@@ -72,6 +79,8 @@ services:
     volumes:
       - ./ml/models:/app/ml/models:ro
     depends_on:
+      setup:
+        condition: service_completed_successfully   # needs the trained models
       mosquitto:
         condition: service_healthy
 

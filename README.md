@@ -26,19 +26,19 @@ uv sync
 ## Running the digital shadow
 
 ### One-time preparation
-1. Download the MetroPT dataset from Zenodo (https://doi.org/10.5281/zenodo.6854240). Use the file
-   `dataset_train.csv` (1.6 GB, January-June 2022), **not** `MetroPT2.csv` (a later period), and put it at
-   `data/dataset_train.csv`.
-2. Install the Python dependencies: `uv sync`
-3. Convert the CSV to a fast Parquet file (~10 s): `uv run python src/prepare_data.py`
-4. Train the ML models on January data only (~10 s): `uv run python -m ml.train`
-   (the data-drift baseline is already in `config/data_drift/`)
+Download the MetroPT dataset from Zenodo (https://doi.org/10.5281/zenodo.6854240). Use the file
+`dataset_train.csv` (1.6 GB, January-June 2022), **not** `MetroPT2.csv` (a later period), and put it at
+`data/dataset_train.csv`. That's all: on the first `docker compose up`, the `setup` service converts the CSV
+to a fast Parquet file and trains the ML models on January data only (about a minute; skipped afterwards).
+The data-drift baseline is already in `config/data_drift/`.
+
+(Without Docker, the same preparation is `uv sync` and then `uv run python src/setup_data.py`.)
 
 ### Start everything
 ```bash
 docker compose up --build
 ```
-(Docker must be running; the first build takes a few minutes.) This starts six services: the MQTT broker (`mosquitto`), the historical replay (`replay`), the twin engine
+(Docker must be running; the first build takes a few minutes.) Besides the one-time `setup`, this starts six services: the MQTT broker (`mosquitto`), the historical replay (`replay`), the twin engine
 (`twin`, state machine + ontology), anomaly detection (`ml`), data-drift monitoring (`drift`) and the
 dashboard. Then open the dashboard at http://localhost:8501. The default replay shows 28 Feb 2022 21:30 to 23:30
 at 30x speed (~4 minutes): normal operation, then the first reported failure (air leak in the air dryer,
