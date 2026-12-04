@@ -44,12 +44,13 @@ def render_apu_html(state: APUState, ml: dict | None = None, *, show_ml_details:
                    f"<p>{text(summary)} · agreement: {text(consensus['severity'])}</p>"
                    f'<div class="stats">{"".join(rows)}</div>')
     def panel_style(model, default='#77a7ca'):
-        critical = (ml is not None and ml['consensus']['ready'] and
-                    ml['consensus']['severity'] == 'Critical' and
+        contributing = (ml is not None and ml['consensus']['ready'] and
+                    ml['consensus']['severity'] in ('Medium', 'Critical') and
                     ml['models'].get(model, {}).get('rolling_is_anomaly'))
-        if critical:
+        if contributing:
             dashed = '' if ml.get('matches_snapshot') else ';stroke-dasharray:6 4'
-            return f'stroke:#f85149;fill:#45232a;stroke-width:3{dashed}'
+            color, fill = ('#f85149', '#45232a') if ml['consensus']['severity'] == 'Critical' else ('#db6d28', '#443021')
+            return f'stroke:{color};fill:{fill};stroke-width:3{dashed}'
         return f'stroke:{default}'
 
     system_sensors = [('TP24', 'bar'), ('H14', 'bar'), ('COMP', ''), ('DV_electric', ''),

@@ -208,12 +208,18 @@ class LiveData:
             self.ml_rows.pop(0)
 
     def update_drift(self, new):
+        if new.get("reset_after_gap") or new.get("status") == "warming_up":
+            self.drift = new
+            return
         if new.get("status") != "evaluated":
             return
-        was_drift = bool(self.drift and self.drift.get("drift_detected"))
-        if new["drift_detected"] != was_drift:
-            self.log(new["ts"], "Data drift DETECTED (DV_pressure)" if new["drift_detected"]
-                     else "Data drift cleared", RED if new["drift_detected"] else GREEN)
+        sustained = new.get("sustained") or {}
+        previous = (self.drift or {}).get("sustained") or {}
+        if sustained.get("status") == "evaluated":
+            detected = bool(sustained.get("drift_detected"))
+            if detected != bool(previous.get("drift_detected")):
+                self.log(new["ts"], "Sustained drift DETECTED (DV_pressure)" if detected
+                         else "Sustained drift cleared (DV_pressure)", ORANGE if detected else GREEN)
         self.drift = new
 
     def log(self, ts, text, colour, extra=None):
@@ -585,15 +591,19 @@ def show_fidelity_and_drift(data):
     with col3:
         alerts = twin["drift"]["alerts"] if twin else []
         state_badge = badge(", ".join(nice(a) for a in alerts) or "normal", ORANGE if alerts else GREEN) if twin else badge("—", GREY)
-        if drift and drift.get("status") == "evaluated":
-            detected = drift["drift_detected"]
-            data_badge = badge("DRIFT" if detected else "no drift", RED if detected else GREEN)
-            detail = (f"DV_pressure 10-min mean shift {drift['rolling_adjusted_mean_bar']:+.3f} bar "
-                      f"(limit ±{drift['threshold_abs_adjusted_mean_bar']:.3f})")
+        sustained = (drift or {}).get("sustained") or {}
+        if sustained.get("status") == "evaluated":
+            detected = sustained["drift_detected"]
+            data_badge = badge("Drift detected" if detected else "No drift detected", ORANGE if detected else GREEN)
+            minutes = sustained["window_seconds"] // 60
+            detail = (f"Sustained shift · {minutes}-min check · {drift['ts'][11:19]}<br>"
+                      f"Mean shift: {sustained['rolling_adjusted_mean_bar']:+.3f} bar · "
+                      f"threshold: ±{sustained['threshold_abs_adjusted_mean_bar']:.4f} bar")
         else:
-            data_badge, detail = badge("waiting", GREY), "Data drift: waiting for the first 10-minute check."
-        trust_card("Drift", f'<span style="color:{MUTED};font-size:0.75rem">transitions</span> {state_badge} &nbsp;'
-                            f'<span style="color:{MUTED};font-size:0.75rem">data</span> {data_badge}', detail)
+            data_badge = badge("Warming up" if sustained else "Waiting", GREY)
+            detail = "Sustained shift · waiting for a full 60-min window" if sustained else "Waiting for sustained-drift results"
+        detail += f"<br>State transitions: {state_badge}"
+        trust_card("DV_pressure", data_badge, detail)
 
 
 # ---------------------------------------------------------------- the page
