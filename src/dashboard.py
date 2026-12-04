@@ -411,7 +411,7 @@ def show_verdict(twin, ml):
 
 def show_component_view(twin):
     if not HAVE_COMPONENT_VIEW:
-        st.caption("Component view needs Role 2's apu_visualization.py")
+        st.caption("Component view not available (src/apu_visualization.py is missing).")
         return
     if not twin:
         st.caption("Component view appears once the twin engine publishes its state.")

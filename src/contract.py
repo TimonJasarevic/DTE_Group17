@@ -76,7 +76,6 @@ GAP_TOPIC = ROOT + "/replay/gap"                 # announces a long stop (and ho
 TWIN_STATE_TOPIC = ROOT + "/twin/state"          # twin engine (Role 2), retained
 ML_ANOMALY_TOPIC = ROOT + "/ml/anomalies"        # ML results per snapshot (Role 3), not retained
 DATA_DRIFT_TOPIC = ROOT + "/ml/data_drift/dv_pressure"  # data-drift check on DV_pressure
-FIDELITY_TOPIC = ROOT + "/fidelity/temporal"     # reserved for live fidelity numbers
 
 
 def sensor_topic(channel):
