@@ -36,7 +36,7 @@ def records(path, chunksize=150_000):
                     yield ts,float(p),int(d)
 
 
-def calibrate(csv_path, window=600, min_windows=20, chunksize=150_000):
+def calibrate(csv_path, window=600, min_windows=20, chunksize=150_000, sustained_window=3600):
     sums={0:0.,1:0.}; counts={0:0,1:0}
     with closing(records(csv_path,chunksize)) as stream:
         for ts,p,d in stream:
@@ -67,7 +67,7 @@ def calibrate(csv_path, window=600, min_windows=20, chunksize=150_000):
     threshold=float(np.quantile(np.abs(validation_windows),0.99))
     if threshold <= 0 or not np.isfinite(threshold):
         raise ValueError('Invalid threshold from validation data')
-    return {
+    config = {
         'metric':'dv_pressure_command_adjusted_mean_shift',
         'feature':'DV_pressure','conditioning_feature':'DV_eletric',
         'training_period':{'start':'2022-01-01','end_exclusive':'2022-02-01'},
@@ -80,9 +80,13 @@ def calibrate(csv_path, window=600, min_windows=20, chunksize=150_000):
         'validation_complete_windows':len(validation_windows),
         'validation_abs_adjusted_mean_p99_bar':threshold,
         'threshold_abs_adjusted_mean_bar':threshold,
-        'method':'January conditional mean; 99th percentile absolute 10-minute nonoverlapping validation window residual means; reset after data gaps',
+        'method':f'January conditional mean; 99th percentile absolute {window}-second nonoverlapping validation window residual means; reset after data gaps',
         'limitation':'Univariate covariate drift only; reference is not independently verified healthy, and threshold is not a failure boundary',
     }
+
+    if sustained_window is not None:
+        config['sustained'] = calibrate(csv_path, sustained_window, min_windows, chunksize, sustained_window=None)
+    return config
 
 
 def main():

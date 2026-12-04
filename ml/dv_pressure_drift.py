@@ -26,6 +26,7 @@ class DVPressureDriftMonitor:
         self.consecutive_required = int(calibration.get('consecutive_windows_required', 2))
         if self.consecutive_required < 1:
             raise ValueError('Invalid consecutive_windows_required')
+        self.sustained = DVPressureDriftMonitor(calibration['sustained']) if 'sustained' in calibration else None
         self.samples = deque(maxlen=self.window)
         self.last_ts: datetime | None = None
         self.last_seq: int | None = None
@@ -33,6 +34,8 @@ class DVPressureDriftMonitor:
         self.exceedances = 0
 
     def reset(self):
+        if self.sustained is not None:
+            self.sustained.reset()
         self.samples.clear()
         self.last_check = None
         self.exceedances = 0
@@ -50,6 +53,7 @@ class DVPressureDriftMonitor:
         if gap:
             self.reset()
         self.last_ts, self.last_seq = ts, seq
+        sustained = self.sustained.update(ts, seq, pressure, command) if self.sustained is not None else None
         residual = float(pressure)-self.means[command]
         self.samples.append((float(pressure), residual, command))
         result = {
@@ -58,6 +62,10 @@ class DVPressureDriftMonitor:
             'window_seconds':self.window, 'samples':len(self.samples),
             'threshold_abs_adjusted_mean_bar':self.threshold,
             'drift_detected':False, 'reset_after_gap':gap,
+            'triggered_checks':[],
+            'sustained':{key:sustained[key] for key in (
+                'status', 'window_seconds', 'threshold_abs_adjusted_mean_bar',
+                'rolling_adjusted_mean_bar', 'drift_detected')} if sustained is not None else None,
             'reference_mean_by_command_bar':self.means,
             'rolling_raw_mean_bar':None, 'expected_mean_for_command_mix_bar':None,
             'rolling_adjusted_mean_bar':None, 'consecutive_exceedances':self.exceedances,
@@ -79,4 +87,9 @@ class DVPressureDriftMonitor:
                       rolling_adjusted_mean_bar=round(adj,6),
                       consecutive_exceedances=self.exceedances,
                       drift_detected=self.exceedances>=self.consecutive_required)
+        if result['drift_detected']:
+            result['triggered_checks'].append('short')
+        if sustained is not None and sustained['drift_detected']:
+            result['triggered_checks'].append('sustained')
+            result['drift_detected'] = True
         return result
