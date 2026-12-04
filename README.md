@@ -41,7 +41,34 @@ Replay settings can be changed from the shell, for example:
 ```bash
 REPLAY_START=2022-03-23T12:00:00 REPLAY_END=2022-03-23T16:00:00 REPLAY_SPEED=120 docker compose up
 ```
-All settings are listed at the top of `src/replay.py`.
+All settings are listed at the top of `src/replay.py`. Every reading is published at
+t0 + (T - T0) / speed (T0 = start of the chosen window). For demos only, `COMPRESS_GAPS=1` shortens
+long stops (the train is off every night 02:00-06:00) to 2 seconds; this deviates from that rule on purpose.
+
+### Sensors
+Each sensor is published on its own topic `metropt/apu/sensor/<name>`, one message per reading.
+All 16 sensors are **periodic, 1 Hz** (while the train is switched on); the digital ones are on/off
+states sampled every second, not events. A combined `metropt/apu/snapshot` message per second is
+published as well, so consumers get all values of one moment together.
+
+| Sensor | Type | Measures |
+|---|---|---|
+| TP2 | analog, bar | pressure on the compressor |
+| TP3 | analog, bar | pressure generated at the pneumatic panel |
+| H1 | analog, bar | pressure valve, active above the 10.2 bar operating pressure |
+| DV_pressure | analog, bar | pressure drop when the air-dryer towers discharge water |
+| Reservoirs | analog, bar | pressure inside the air tanks |
+| Oil_temperature | analog, °C | temperature of the compressor oil |
+| Flowmeter | analog, m³/h | airflow at the pneumatic control panel |
+| Motor_current | analog, A | compressor motor current (~0 A off, ~4 A unloaded, ~7 A loaded) |
+| COMP | digital 0/1 | air intake valve: 1 when no air is taken in |
+| DV_eletric | digital 0/1 | compressor outlet valve command: 1 under load |
+| Towers | digital 0/1 | active air-dryer tower |
+| MPG | digital 0/1 | intake valve command below 8.2 bar |
+| LPS | digital 0/1 | low pressure signal (below 7 bar) |
+| Pressure_switch | digital 0/1 | pressure detected at the pilot control valve |
+| Oil_level | digital 0/1 | 1 when the oil level is too low |
+| Caudal_impulses | digital 0/1 | flowmeter pulses |
 
 ### Checks
 - Broker reachable? `uv run python src/check_broker.py`

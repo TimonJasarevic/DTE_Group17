@@ -37,6 +37,31 @@ DIGITAL_CHANNELS = [  # these are always 0 or 1
     "Caudal_impulses",
 ]
 CHANNELS = list(ANALOG_CHANNELS) + DIGITAL_CHANNELS  # all 16
+
+# What each sensor measures, and how it produces readings (the assignment asks us to
+# document this). In MetroPT ALL 16 are PERIODIC: one reading per second (1 Hz) while
+# the train is switched on, and no readings while it's off (e.g. 02:00-06:00 every night).
+# The digital ones are on/off states that are SAMPLED every second, not events.
+# Descriptions based on Veloso et al. (2022), the MetroPT data paper.
+SENSOR_INFO = {
+    "TP2": "pressure on the compressor (bar)",
+    "TP3": "pressure generated at the pneumatic panel (bar)",
+    "H1": "pressure valve, active above the 10.2 bar operating pressure (bar)",
+    "DV_pressure": "pressure drop when the air-dryer towers discharge water (bar)",
+    "Reservoirs": "pressure inside the air tanks (bar)",
+    "Oil_temperature": "temperature of the compressor oil (degC)",
+    "Flowmeter": "airflow at the pneumatic control panel (m3/h)",
+    "Motor_current": "compressor motor current: ~0 A off, ~4 A unloaded, ~7 A loaded (A)",
+    "COMP": "air intake valve signal: 1 when no air is taken in (compressor off/unloaded)",
+    "DV_eletric": "compressor outlet valve command: 1 when the compressor works under load",
+    "Towers": "which air-dryer tower is active (0 = tower one, 1 = tower two)",
+    "MPG": "intake valve command when pressure is below 8.2 bar",
+    "LPS": "low pressure signal: 1 when pressure drops below 7 bar",
+    "Pressure_switch": "pressure detected at the pilot control valve",
+    "Oil_level": "1 when the compressor oil level is below the expected level",
+    "Caudal_impulses": "pulses from the flowmeter signalling airflow",
+}
+SAMPLING = "periodic, 1 Hz (while the train is switched on)"
 TIMESTAMP_COLUMN = "timestamp"
 
 # ---- MQTT topics -----------------------------------------------------------------
@@ -46,7 +71,7 @@ SENSOR_TOPIC = ROOT + "/apu/sensor/{channel}"   # one message per sensor per row
 SENSOR_WILDCARD = ROOT + "/apu/sensor/+"         # "+" = all 16 sensor topics at once
 SNAPSHOT_TOPIC = ROOT + "/apu/snapshot"          # one message per row with all 16 values
 CLOCK_TOPIC = ROOT + "/replay/clock"             # where the replay is (retained, ~1x per second)
-GAP_TOPIC = ROOT + "/replay/gap"                 # announces a long stop that was shortened
+GAP_TOPIC = ROOT + "/replay/gap"                 # announces a long stop (and how long we wait for it)
 # from the other parts of the twin:
 TWIN_STATE_TOPIC = ROOT + "/twin/state"          # twin engine (Role 2), retained
 ML_ANOMALY_TOPIC = ROOT + "/ml/anomalies"        # ML results per snapshot (Role 3), not retained
@@ -62,7 +87,7 @@ def sensor_topic(channel):
 # ---- Replay status (the "status" field in the clock message) ---------------------
 STATUS_WARMUP = "warmup"      # sending history before START as fast as possible
 STATUS_RUNNING = "running"    # normal timed replay
-STATUS_GAP = "gap"            # in a shortened long stop
+STATUS_GAP = "gap"            # waiting through a long stop
 STATUS_FINISHED = "finished"  # reached the end
 STATUS_STOPPED = "stopped"    # interrupted (Ctrl+C or docker stop)
 

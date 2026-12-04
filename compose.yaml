@@ -22,6 +22,7 @@ services:
       REPLAY_SPEED: ${REPLAY_SPEED:-60}
       REPLAY_WARMUP_S: ${REPLAY_WARMUP_S:-1800}
       GAP_THRESHOLD_S: ${GAP_THRESHOLD_S:-60}
+      COMPRESS_GAPS: ${COMPRESS_GAPS:-0}   # 1 = shorten long stops (demo only, breaks the timing rule)
       GAP_COMPRESS_TO_S: ${GAP_COMPRESS_TO_S:-2}
       PUBLISH_SENSORS: ${PUBLISH_SENSORS:-1}
     volumes:

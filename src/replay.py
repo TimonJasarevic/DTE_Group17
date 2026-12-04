@@ -9,6 +9,13 @@ For every row it publishes:
   2. one "snapshot" message with all 16 values together (metropt/apu/snapshot)
 The snapshot goes last, so when you receive it you know the row is complete.
 
+Timing follows the assignment's rule exactly: a reading with data time T is sent at
+    t0 + (T - T0) / speed
+where t0 = real time when the replay starts and T0 = the start of the chosen window.
+Optional, for demos only: COMPRESS_GAPS=1 shortens long stops (e.g. the train being
+off overnight) to a couple of seconds. That's a deliberate deviation from the rule
+above, so it's off by default.
+
 Run it:  uv run python src/replay.py
 Settings come from environment variables (see the list below), e.g.
          REPLAY_SPEED=120 uv run python src/replay.py
@@ -30,7 +37,8 @@ END = pd.Timestamp(os.environ.get("REPLAY_END", "2022-03-01T02:00:00"))
 SPEED = float(os.environ.get("REPLAY_SPEED", "60"))          # data seconds per real second
 WARMUP_SECONDS = int(os.environ.get("REPLAY_WARMUP_S", "1800"))  # history sent before START
 GAP_THRESHOLD = float(os.environ.get("GAP_THRESHOLD_S", "60"))   # what counts as a "long stop"
-GAP_REPLAY_TIME = float(os.environ.get("GAP_COMPRESS_TO_S", "2"))  # how long we wait for a long stop
+COMPRESS_GAPS = os.environ.get("COMPRESS_GAPS", "0") == "1"      # 1 = shorten long stops (demo only)
+GAP_REPLAY_TIME = float(os.environ.get("GAP_COMPRESS_TO_S", "2"))  # how long a shortened stop takes
 PUBLISH_SENSORS = os.environ.get("PUBLISH_SENSORS", "1") != "0"  # 0 = only send snapshots
 
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"  # e.g. 2022-02-28T21:53:00
@@ -82,7 +90,8 @@ def main():
         raise SystemExit(f"No data between {START} and {END}")
     warmup_count = int((rows[c.TIMESTAMP_COLUMN] < START).sum())
     print(f"Replaying {len(rows):,} rows ({warmup_count:,} warmup), {START} -> {END}, "
-          f"speed {SPEED:g}x, sensor topics {'on' if PUBLISH_SENSORS else 'off'}", flush=True)
+          f"speed {SPEED:g}x, sensor topics {'on' if PUBLISH_SENSORS else 'off'}, "
+          f"long stops {'shortened' if COMPRESS_GAPS else 'replayed in full'}", flush=True)
 
     client = connect_to_broker()
 
@@ -124,17 +133,19 @@ def main():
                 # How many seconds passed in the data since the previous row?
                 data_gap = (data_time - previous_time).total_seconds()
                 is_long_stop = data_gap > GAP_THRESHOLD
+                if is_long_stop and COMPRESS_GAPS:
+                    wait_for_this_row = GAP_REPLAY_TIME  # demo option: don't wait hours
+                else:
+                    wait_for_this_row = data_gap / SPEED  # the normal rule: (T - T0) / speed
                 if is_long_stop:
-                    # Long stop (e.g. overnight) -> don't wait hours, just a couple of seconds.
-                    # Tell everyone, so the gap is visible instead of hidden.
+                    # Long stop (e.g. the train is off overnight). Tell everyone, so the
+                    # gap is visible instead of hidden, and say how long we'll wait for it.
                     previous_ts = previous_time.strftime(TIME_FORMAT)
                     publish(client, c.GAP_TOPIC, {"from": previous_ts, "to": ts,
                                                   "duration_s": data_gap,
-                                                  "compressed_to_s": GAP_REPLAY_TIME}, qos=1)
+                                                  "compressed_to_s": wait_for_this_row}, qos=1)
                     send_clock(c.STATUS_GAP, previous_ts, seq - 1)
-                    planned_offset += GAP_REPLAY_TIME
-                else:
-                    planned_offset += data_gap / SPEED
+                planned_offset += wait_for_this_row
 
                 # We plan every row relative to the START of the replay, not "x seconds
                 # after the previous row". That way small delays don't add up over time.
