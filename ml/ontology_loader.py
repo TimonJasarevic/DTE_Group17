@@ -4,14 +4,12 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from rdflib import Graph, Namespace, RDF
+from rdflib import Graph, RDF
 
-METRO = Namespace('https://example.org/metropt/')
-COLUMN_ALIASES = (
-    ('TP24', 'TP2'), ('TP34', 'TP3'), ('H14', 'H1'),
-    ('Oil_Temperature', 'Oil_temperature'), ('Motor_Current', 'Motor_current'),
-    ('DV_electric', 'DV_eletric'), ('TOWERS', 'Towers'), ('Oil_Level', 'Oil_level'),
-)
+if __package__:
+    from .config import METRO, COLUMN_ALIASES
+else:
+    from config import METRO, COLUMN_ALIASES
 
 
 @dataclass

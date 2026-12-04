@@ -91,8 +91,12 @@ for subj, prop, obj in graph:
     net.add_edge(str(subj), str(obj), label=name(prop), title=name(prop))
 
 output = BASE / "metropt_ontology_graph.html"
-net.write_html(str(output))
+# Generate the interactive knowledge graph HTML
+net.generate_html()
 
+# Save explicitly using UTF-8 for Windows compatibility
+with open(output, "w", encoding="utf-8") as f:
+    f.write(net.html)
 # Add a visible, responsive legend above the graph without hiding any nodes.
 legend_items = "".join(
     f'<span class="metropt-legend-item">'

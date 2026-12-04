@@ -1,0 +1,21 @@
+# Optional Compose overlay: docker compose -f compose.yaml -f compose.student2.yaml up --build
+services:
+  twin-engine:
+    build: .
+    command: python src/twin_consumer.py
+    environment:
+      MQTT_HOST: mosquitto
+      METROPT_TIMESTAMP_OFFSET: "+00:00"  # provisional timestamp label, not inferred provenance
+      MODE_CALIBRATION: config/student2/drift_calibration_pre_replay.json
+      COMMAND_CALIBRATION: config/student2/loaded_command_calibration.json
+      TWIN_PREVIEW_DIR: output/student2/live
+      TWIN_WRITE_PREVIEW: "1"
+      TWIN_WRITE_RDF: "0"
+      TWIN_PUBLISH_INTERVAL_S: "0.5"
+    volumes:
+      - ./data/apu.ttl:/app/data/apu.ttl:ro
+      - ./config/student2:/app/config/student2:ro
+      - ./output/student2/live:/app/output/student2/live
+    depends_on:
+      mosquitto:
+        condition: service_healthy

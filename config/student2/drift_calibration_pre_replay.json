@@ -1,0 +1,69 @@
+{
+  "dataset_periods": {
+    "baseline": {
+      "start": "2022-01-01 00:00:00",
+      "end_exclusive": "2022-02-01 00:00:00"
+    },
+    "calibration": {
+      "start": "2022-02-01 00:00:00",
+      "end_exclusive": "2022-02-21 00:00:00"
+    }
+  },
+  "method": {
+    "healthy_baseline": "Signal-based proxy only: LPS=0, Oil_level=0, TP3>=7, consistent COMP/DV_eletric and known current/valve mode",
+    "completed_dwell": "Observed known->known transition on both sides, 1-second cadence, no gaps",
+    "threshold": "max(3 * January median, February 99th percentile); only if each period has >= 20 completed dwells",
+    "evaluation_data_used": false,
+    "warning": "NOT manufacturer limits or verified healthy labels; manually verify failure-report exclusions before deployment"
+  },
+  "quality": {
+    "baseline": {
+      "rows": 2223776,
+      "eligible_rows": 2191640,
+      "excluded_rows": 32136,
+      "gaps_inside_chunk": 31,
+      "censored_runs": 7106,
+      "completed_dwells": 1726
+    },
+    "calibration": {
+      "rows": 1440020,
+      "eligible_rows": 1398669,
+      "excluded_rows": 41351,
+      "gaps_inside_chunk": 20,
+      "censored_runs": 5227,
+      "completed_dwells": 1199
+    }
+  },
+  "modes": {
+    "off": {
+      "january_n": 465,
+      "february_n": 345,
+      "january_median_s": 565.0,
+      "january_p99_s": 1618.88,
+      "february_median_s": 400.0,
+      "february_p99_s": 1816.1600000000003,
+      "drift_long_dwell_threshold_s": 1816.1600000000003,
+      "status": "provisional_calibrated"
+    },
+    "unloaded": {
+      "january_n": 1258,
+      "february_n": 854,
+      "january_median_s": 417.0,
+      "january_p99_s": 418.0,
+      "february_median_s": 416.0,
+      "february_p99_s": 417.0,
+      "drift_long_dwell_threshold_s": 1251.0,
+      "status": "provisional_calibrated"
+    },
+    "loaded": {
+      "january_n": 3,
+      "february_n": 0,
+      "january_median_s": 104.0,
+      "january_p99_s": 112.82,
+      "february_median_s": null,
+      "february_p99_s": null,
+      "drift_long_dwell_threshold_s": null,
+      "status": "insufficient_clean_dwells"
+    }
+  }
+}

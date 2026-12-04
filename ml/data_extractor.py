@@ -5,29 +5,16 @@ from pathlib import Path
 import pandas as pd
 
 if __package__:
+    from .config import DATE_SPLITS, COMPONENT_MODELS, TIMESTAMP_FORMAT, TIMESTAMP_PARSE_FORMAT, DEFAULT_CHUNKSIZE
     from .ontology_loader import Topology
 else:
+    from config import DATE_SPLITS, COMPONENT_MODELS, TIMESTAMP_FORMAT, TIMESTAMP_PARSE_FORMAT, DEFAULT_CHUNKSIZE
     from ontology_loader import Topology
-
-DATE_SPLITS = {
-    'train': ('2022-01-01', '2022-02-01'),
-    'validation': ('2022-02-01', '2022-02-21'),
-    'test': ('2022-02-21', '2022-07-01'),
-}
-
-COMPONENT_MODELS = {
-    'pneumatic_panel': 'PneumaticPanel_1',
-    'air_dryer': 'AirDryer_1',
-    'compressor': 'Compressor_1',
-    'system': 'System-wide',
-}
-
-TIMESTAMP_FORMAT = '%Y-%m-%d %H:%M:%S'
 
 
 def parse_timestamps(values: pd.Series) -> pd.DatetimeIndex:
     """Parse the known MetroPT timestamp format."""
-    return pd.DatetimeIndex(pd.to_datetime(values, format=TIMESTAMP_FORMAT))
+    return pd.DatetimeIndex(pd.to_datetime(values, format=TIMESTAMP_PARSE_FORMAT))
 
 
 def read_csv_columns(path: str | Path) -> list[str]:
@@ -35,22 +22,24 @@ def read_csv_columns(path: str | Path) -> list[str]:
 
 
 def iter_data(
-    csv_path: str | Path, start: str, end: str,
-    columns: Sequence[str] | None = None, chunksize: int = 150_000,
+    csv_path: str | Path, start: str | None, end: str | None,
+    columns: Sequence[str] | None = None, chunksize: int = DEFAULT_CHUNKSIZE,
 ) -> Iterator[pd.DataFrame]:
     """Yield float32 observations in [start, end), stopping at the end boundary.
 
-    The CSV must be chronological. Only selected columns and timestamp are read.
+    None bounds include the entire CSV. The CSV must be chronological. Only selected columns and timestamp are read.
     """
     selected = list(columns) if columns is not None else read_csv_columns(csv_path)
     selected = ['timestamp', *(c for c in selected if c != 'timestamp')]
     dtypes = {c: 'float32' for c in selected if c != 'timestamp'}
-    start, end = pd.Timestamp(start), pd.Timestamp(end)
+    start = pd.Timestamp(start) if start is not None else None
+    end = pd.Timestamp(end) if end is not None else None
     with pd.read_csv(csv_path, usecols=selected, dtype=dtypes, chunksize=chunksize) as reader:
         for chunk in reader:
             timestamps = parse_timestamps(chunk['timestamp'])
             chunk['timestamp'] = timestamps
-            first, last = timestamps.searchsorted([start, end], side='left')
+            first = timestamps.searchsorted(start) if start is not None else 0
+            last = timestamps.searchsorted(end) if end is not None else len(chunk)
             if first < last:
                 yield chunk.iloc[first:last]
             if last < len(chunk):
@@ -59,7 +48,7 @@ def iter_data(
 
 def load_data(
     csv_path: str | Path, start: str, end: str,
-    columns: Sequence[str] | None = None, chunksize: int = 150_000,
+    columns: Sequence[str] | None = None, chunksize: int = DEFAULT_CHUNKSIZE,
 ) -> pd.DataFrame:
     """Materialize one requested period; use iter_data for streaming inference."""
     parts = list(iter_data(csv_path, start, end, columns, chunksize))
