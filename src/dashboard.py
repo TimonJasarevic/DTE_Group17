@@ -59,7 +59,7 @@ class LiveData:
         self.rows = []          # (timestamp, values) of recent snapshots, for the charts
         self.clock = None       # latest replay clock message
         self.twin = None        # latest twin state (Role 2)
-        self.ml = None          # latest ML result (Role 3)
+        self.ml = None          # latest ML result (Role 3, one per snapshot)
         self.drift = None       # latest data-drift result
         self.last_gap = None    # latest compressed gap
         # temporal fidelity counters (same idea as fidelity_check.py, but live)
@@ -73,7 +73,7 @@ class LiveData:
     def on_connect(self, client, userdata, flags, reason_code, properties):
         self.connected = True
         client.subscribe([(c.SNAPSHOT_TOPIC, 0), (c.CLOCK_TOPIC, 1), (c.GAP_TOPIC, 1),
-                          (c.TWIN_STATE_TOPIC, 0), (c.ML_TOPIC, 0), (c.DATA_DRIFT_TOPIC, 0)])
+                          (c.TWIN_STATE_TOPIC, 0), (c.ML_ANOMALY_TOPIC, 0), (c.DATA_DRIFT_TOPIC, 0)])
 
     def on_message(self, client, userdata, message):
         arrived = time.time()
@@ -92,7 +92,7 @@ class LiveData:
                 self.last_gap = payload
             elif message.topic == c.TWIN_STATE_TOPIC:
                 self.twin = payload
-            elif message.topic == c.ML_TOPIC:
+            elif message.topic == c.ML_ANOMALY_TOPIC:
                 self.ml = payload
             elif message.topic == c.DATA_DRIFT_TOPIC:
                 self.drift = payload
