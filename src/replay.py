@@ -1,170 +1,186 @@
-"""Historical replay: publish MetroPT rows to MQTT at a configurable speed.
+"""Historical replay: plays the MetroPT data back over MQTT, as if the train was live.
 
-Usage: uv run python src/replay.py        (settings via environment variables)
+This script stands in for the real train + its sensors. It reads a time window
+from the Parquet file and publishes every row (= one second of data) to the
+broker, on a schedule. At speed 60, one real second covers one minute of data.
 
-For each row it publishes the 16 per-sensor messages, then the snapshot (which
-therefore also marks "row complete"). Wall-clock scheduling follows the plan:
-a row with data time T is due at t0 + (T - T0) / speed, except that gaps longer
-than GAP_THRESHOLD_S take only GAP_COMPRESS_TO_S wall seconds. Rows before
-REPLAY_START are sent as fast as possible with status "warmup".
+For every row it publishes:
+  1. 16 small messages, one per sensor (metropt/apu/sensor/<name>)
+  2. one "snapshot" message with all 16 values together (metropt/apu/snapshot)
+The snapshot goes last, so when you receive it you know the row is complete.
+
+Run it:  uv run python src/replay.py
+Settings come from environment variables (see the list below), e.g.
+         REPLAY_SPEED=120 uv run python src/replay.py
 """
 import json
 import os
 import signal
-import sys
-import threading
 import time
 
-import numpy as np
 import pandas as pd
 import paho.mqtt.client as mqtt
-import pyarrow.parquet as pq
 
 import contract as c
 
-DATA = os.environ.get("REPLAY_DATA", "data/metropt.parquet")
+# ---- Settings (environment variable, or the default demo values) -------------
+DATA_FILE = os.environ.get("REPLAY_DATA", "data/metropt.parquet")
 START = pd.Timestamp(os.environ.get("REPLAY_START", "2022-02-28T18:00:00"))
 END = pd.Timestamp(os.environ.get("REPLAY_END", "2022-03-01T02:00:00"))
-SPEED = float(os.environ.get("REPLAY_SPEED", "60"))
-WARMUP_S = int(os.environ.get("REPLAY_WARMUP_S", "1800"))
-GAP_THRESHOLD_S = float(os.environ.get("GAP_THRESHOLD_S", "60"))
-GAP_COMPRESS_TO_S = float(os.environ.get("GAP_COMPRESS_TO_S", "2"))
-PUBLISH_SENSORS = os.environ.get("PUBLISH_SENSORS", "1") != "0"
-CHUNK_ROWS = 50_000
-ISO = "%Y-%m-%dT%H:%M:%S"
+SPEED = float(os.environ.get("REPLAY_SPEED", "60"))          # data seconds per real second
+WARMUP_SECONDS = int(os.environ.get("REPLAY_WARMUP_S", "1800"))  # history sent before START
+GAP_THRESHOLD = float(os.environ.get("GAP_THRESHOLD_S", "60"))   # what counts as a "long stop"
+GAP_REPLAY_TIME = float(os.environ.get("GAP_COMPRESS_TO_S", "2"))  # how long we wait for a long stop
+PUBLISH_SENSORS = os.environ.get("PUBLISH_SENSORS", "1") != "0"  # 0 = only send snapshots
 
-stop = threading.Event()
-signal.signal(signal.SIGINT, lambda *_: stop.set())
-signal.signal(signal.SIGTERM, lambda *_: stop.set())
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"  # e.g. 2022-02-28T21:53:00
+
+# Make "docker stop" behave like Ctrl+C, so we can still say "stopped" at the end.
+signal.signal(signal.SIGTERM, signal.default_int_handler)
 
 
-def load_window():
-    """Return the rows in [START - warmup, END] plus the global row number of the first one."""
-    first_ts = START - pd.Timedelta(seconds=WARMUP_S)
-    timestamps = pq.read_table(DATA, columns=[c.TIMESTAMP_COLUMN])[c.TIMESTAMP_COLUMN]
-    timestamps = timestamps.to_numpy()
-    first_seq = int(np.searchsorted(timestamps, first_ts.to_datetime64(), side="left"))
-    df = pd.read_parquet(
-        DATA,
+def load_rows():
+    """Read the rows we want to replay, plus the row number of the first one.
+
+    We also load WARMUP_SECONDS of history before START, so that anything
+    using rolling averages (ML, drift) has data from the first real row on.
+    """
+    first_time = START - pd.Timedelta(seconds=WARMUP_SECONDS)
+
+    # seq = row number in the FULL dataset. To know where our window starts,
+    # count how many rows come before it (only the timestamp column is needed).
+    all_times = pd.read_parquet(DATA_FILE, columns=[c.TIMESTAMP_COLUMN])[c.TIMESTAMP_COLUMN]
+    first_seq = int((all_times < first_time).sum())
+
+    # Now read just our window, with the timestamp and the 16 sensor columns.
+    rows = pd.read_parquet(
+        DATA_FILE,
         columns=[c.TIMESTAMP_COLUMN] + c.CHANNELS,
-        filters=[(c.TIMESTAMP_COLUMN, ">=", first_ts), (c.TIMESTAMP_COLUMN, "<=", END)],
+        filters=[(c.TIMESTAMP_COLUMN, ">=", first_time), (c.TIMESTAMP_COLUMN, "<=", END)],
     )
-    return df.reset_index(drop=True), first_seq
+    return rows, first_seq
 
 
-class Publisher:
-    def __init__(self):
-        self.connected = threading.Event()
-        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="metropt-replay")
-        self.client.on_connect = lambda *_: self.connected.set()
-        self.client.max_queued_messages_set(0)  # unlimited client-side queue
-        for attempt in range(30):  # the broker may still be starting
-            try:
-                self.client.connect(c.MQTT_HOST, c.MQTT_PORT)
-                break
-            except OSError:
-                time.sleep(1)
-        else:
-            sys.exit(f"Cannot reach broker at {c.MQTT_HOST}:{c.MQTT_PORT}")
-        self.client.loop_start()
-        if not self.connected.wait(10):
-            sys.exit("Connected socket but no CONNACK from broker")
+def connect_to_broker():
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="metropt-replay")
+    try:
+        client.connect(c.MQTT_HOST, c.MQTT_PORT)
+    except OSError:
+        raise SystemExit(f"Can't reach the broker at {c.MQTT_HOST}:{c.MQTT_PORT}. "
+                         "Start it with: docker compose up -d mosquitto")
+    client.loop_start()  # paho sends our messages in a background thread
+    return client
 
-    def send(self, topic, payload, qos=0, retain=False):
-        self.client.publish(topic, json.dumps(payload, separators=(",", ":")), qos=qos, retain=retain)
 
-    def close(self):
-        self.client.loop_stop()
-        self.client.disconnect()
+def publish(client, topic, payload, qos=0, retain=False):
+    client.publish(topic, json.dumps(payload), qos=qos, retain=retain)
 
 
 def main():
-    df, first_seq = load_window()
-    if df.empty:
-        sys.exit(f"No rows between {START - pd.Timedelta(seconds=WARMUP_S)} and {END}")
-    n = len(df)
-    warmup_rows = int((df[c.TIMESTAMP_COLUMN] < START).sum())
-    print(f"Replaying {n:,} rows ({warmup_rows:,} warmup) from {DATA}: "
-          f"{START} -> {END} at {SPEED:g}x, gaps > {GAP_THRESHOLD_S:g}s compressed to "
-          f"{GAP_COMPRESS_TO_S:g}s, per-sensor topics {'on' if PUBLISH_SENSORS else 'off'}",
-          flush=True)
+    rows, first_seq = load_rows()
+    if rows.empty:
+        raise SystemExit(f"No data between {START} and {END}")
+    warmup_count = int((rows[c.TIMESTAMP_COLUMN] < START).sum())
+    print(f"Replaying {len(rows):,} rows ({warmup_count:,} warmup), {START} -> {END}, "
+          f"speed {SPEED:g}x, sensor topics {'on' if PUBLISH_SENSORS else 'off'}", flush=True)
 
-    # Wall-clock schedule (seconds after t0) for every non-warmup row.
-    seconds = df[c.TIMESTAMP_COLUMN].to_numpy().astype("datetime64[s]").astype("int64")
-    step = np.diff(seconds, prepend=seconds[0]).astype(float)
-    wall_step = np.where(step > GAP_THRESHOLD_S, GAP_COMPRESS_TO_S, step / SPEED)
-    wall_step[:warmup_rows + 1] = 0.0  # warmup is unscheduled; first real row is due at t0
-    offset = np.cumsum(wall_step)
+    client = connect_to_broker()
 
-    pub = Publisher()
+    # The clock message tells everyone where the replay is. It's "retained",
+    # so a dashboard that starts later still gets the latest one right away.
     clock = {"replay_ts": None, "seq": None, "speed": SPEED, "status": None,
-             "start": START.strftime(ISO), "end": END.strftime(ISO)}
+             "start": START.strftime(TIME_FORMAT), "end": END.strftime(TIME_FORMAT)}
 
     def send_clock(status, ts, seq):
         clock.update(status=status, replay_ts=ts, seq=seq)
-        pub.send(c.CLOCK_TOPIC, clock, qos=1, retain=True)
+        publish(client, c.CLOCK_TOPIC, clock, qos=1, retain=True)
 
-    status = c.STATUS_WARMUP if warmup_rows else c.STATUS_RUNNING
-    t0 = None
-    last_clock = last_log = 0.0
-    late = 0
-    for chunk_start in range(0, n, CHUNK_ROWS):
-        chunk = df.iloc[chunk_start:chunk_start + CHUNK_ROWS]
-        ts_strings = chunk[c.TIMESTAMP_COLUMN].dt.strftime(ISO).tolist()
-        columns = {ch: chunk[ch].tolist() for ch in c.CHANNELS}  # native int/float
-        for j, ts in enumerate(ts_strings):
-            if stop.is_set():
-                break
-            i = chunk_start + j
+    status = c.STATUS_WARMUP if warmup_count > 0 else c.STATUS_RUNNING
+    first_ts = rows[c.TIMESTAMP_COLUMN].iloc[0].strftime(TIME_FORMAT)
+    send_clock(status, first_ts, first_seq)  # announce the run before the first row
+
+    start_wall_time = None  # real time when the first non-warmup row is sent
+    planned_offset = 0.0    # where in real time (seconds after start) the current row belongs
+    previous_time = None
+    last_clock_sent = last_progress_print = 0.0
+    late_rows = 0
+    status_at_end = c.STATUS_FINISHED
+    i, ts, seq = 0, first_ts, first_seq  # so the end message works even if stopped right away
+
+    try:
+        for i, row in enumerate(rows.itertuples(index=False)):
+            data_time = row[0]  # first column is the timestamp
+            ts = data_time.strftime(TIME_FORMAT)
             seq = first_seq + i
+            due = None  # warmup rows have no schedule, they go out immediately
 
-            if i == warmup_rows:  # first real row: start the wall clock
+            if i == warmup_count:
+                # First real row: the replay clock starts now.
                 status = c.STATUS_RUNNING
-                t0 = time.time()
+                start_wall_time = time.time()
+                due = start_wall_time
                 send_clock(status, ts, seq)
-            if t0 is not None:
-                is_gap = i > warmup_rows and step[i] > GAP_THRESHOLD_S
-                if is_gap:
-                    previous = pd.Timestamp(int(seconds[i - 1]), unit="s").strftime(ISO)
-                    pub.send(c.GAP_TOPIC, {"from": previous, "to": ts,
-                                           "duration_s": float(step[i]),
-                                           "compressed_to_s": GAP_COMPRESS_TO_S}, qos=1)
-                    send_clock(c.STATUS_GAP, previous, seq - 1)
-                due = t0 + offset[i]
+            elif i > warmup_count:
+                # How many seconds passed in the data since the previous row?
+                data_gap = (data_time - previous_time).total_seconds()
+                is_long_stop = data_gap > GAP_THRESHOLD
+                if is_long_stop:
+                    # Long stop (e.g. overnight) -> don't wait hours, just a couple of seconds.
+                    # Tell everyone, so the gap is visible instead of hidden.
+                    previous_ts = previous_time.strftime(TIME_FORMAT)
+                    publish(client, c.GAP_TOPIC, {"from": previous_ts, "to": ts,
+                                                  "duration_s": data_gap,
+                                                  "compressed_to_s": GAP_REPLAY_TIME}, qos=1)
+                    send_clock(c.STATUS_GAP, previous_ts, seq - 1)
+                    planned_offset += GAP_REPLAY_TIME
+                else:
+                    planned_offset += data_gap / SPEED
+
+                # We plan every row relative to the START of the replay, not "x seconds
+                # after the previous row". That way small delays don't add up over time.
+                due = start_wall_time + planned_offset
                 wait = due - time.time()
                 if wait > 0:
-                    stop.wait(wait)
+                    time.sleep(wait)
                 elif wait < -0.1:
-                    late += 1
-                if is_gap:
-                    send_clock(c.STATUS_RUNNING, ts, seq)
-            else:
-                due = None
+                    late_rows += 1  # more than 100 ms behind schedule
 
-            values = {ch: columns[ch][j] for ch in c.CHANNELS}
+                if is_long_stop:
+                    send_clock(c.STATUS_RUNNING, ts, seq)
+
+            # ---- send this row ----
+            # Analog sensors are decimals, digital ones are 0/1 (see contract.py).
+            values = {}
+            for name in c.ANALOG_CHANNELS:
+                values[name] = float(getattr(row, name))
+            for name in c.DIGITAL_CHANNELS:
+                values[name] = int(getattr(row, name))
             now = time.time()
             if PUBLISH_SENSORS:
-                for ch in c.CHANNELS:
-                    pub.send(c.sensor_topic(ch), {"ts": ts, "seq": seq, "pub": now, "value": values[ch]})
+                for name in c.CHANNELS:
+                    publish(client, c.sensor_topic(name),
+                            {"ts": ts, "seq": seq, "pub": now, "value": values[name]})
             snapshot = {"ts": ts, "seq": seq, "pub": now, "values": values}
             if due is not None:
-                snapshot["due"] = due  # scheduled wall time, for the fidelity monitor
-            pub.send(c.SNAPSHOT_TOPIC, snapshot)
+                snapshot["due"] = due  # when it SHOULD have gone out; used to measure fidelity
+            publish(client, c.SNAPSHOT_TOPIC, snapshot)
 
-            if now - last_clock >= 1.0:
+            # Clock update about once per real second, progress print every 10 seconds.
+            if now - last_clock_sent >= 1.0:
                 send_clock(status, ts, seq)
-                last_clock = now
-            if now - last_log >= 10.0:
-                print(f"[{status}] {ts}  row {i + 1:,}/{n:,}  late rows: {late}", flush=True)
-                last_log = now
-        if stop.is_set():
-            break
+                last_clock_sent = now
+            if now - last_progress_print >= 10.0:
+                print(f"[{status}] {ts}  row {i + 1:,}/{len(rows):,}  late rows: {late_rows}", flush=True)
+                last_progress_print = now
+            previous_time = data_time
+    except KeyboardInterrupt:
+        status_at_end = c.STATUS_STOPPED  # Ctrl+C or docker stop
 
-    final = c.STATUS_STOPPED if stop.is_set() else c.STATUS_FINISHED
-    send_clock(final, ts, seq)
-    time.sleep(0.5)  # let queued messages flush
-    pub.close()
-    print(f"{final}: {i + 1:,} rows published, {late} rows more than 100 ms late", flush=True)
+    send_clock(status_at_end, ts, seq)
+    time.sleep(0.5)  # give paho a moment to send the last messages
+    client.loop_stop()
+    client.disconnect()
+    print(f"{status_at_end}: {i + 1:,} rows published, {late_rows} rows more than 100 ms late", flush=True)
 
 
 if __name__ == "__main__":
