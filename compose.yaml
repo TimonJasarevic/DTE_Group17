@@ -31,7 +31,7 @@ services:
     command: python src/replay.py
     environment:
       MQTT_HOST: mosquitto
-      # Override in the shell, e.g.  REPLAY_SPEED=120 docker compose up
+      # Override in the shell, e.g.  REPLAY_SPEED=20 docker compose up replay   (keep it <= 30)
       # Default = the demo: 21:30-23:30 on 28 Feb (failure 1 reported from 21:53), ~4 min at 30x.
       REPLAY_START: ${REPLAY_START:-2022-02-28T21:30:00}
       REPLAY_END: ${REPLAY_END:-2022-02-28T23:30:00}

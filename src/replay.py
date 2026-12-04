@@ -18,7 +18,7 @@ above, so it's off by default.
 
 Run it:  uv run python src/replay.py
 Settings come from environment variables (see the list below), e.g.
-         REPLAY_SPEED=120 uv run python src/replay.py
+         REPLAY_SPEED=20 uv run python src/replay.py   (keep it <= 30: the ML can't keep up beyond that)
 """
 import json
 import os
