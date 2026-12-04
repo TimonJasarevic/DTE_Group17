@@ -1,0 +1,14 @@
+# Overlay for Student 1's compose.yaml; independent from Student 2's overlay.
+services:
+  dv-pressure-drift:
+    build: .
+    command: python ml/dv_pressure_drift_consumer.py
+    environment:
+      MQTT_HOST: mosquitto
+      DV_DRIFT_CONFIG: config/data_drift/dv_pressure_baseline.json
+    volumes:
+      - ./config/data_drift:/app/config/data_drift:ro
+      - ./ml:/app/ml:ro  # Student 1's Dockerfile currently COPYs only src/
+    depends_on:
+      mosquitto:
+        condition: service_healthy
