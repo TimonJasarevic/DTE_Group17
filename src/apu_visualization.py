@@ -13,7 +13,7 @@ except ImportError:
     from state_model import APUState
 
 
-def render_apu_html(state: APUState) -> str:
+def render_apu_html(state: APUState, ml: dict | None = None) -> str:
     def text(value: object) -> str:
         return escape(str(value))
 
@@ -29,6 +29,20 @@ def render_apu_html(state: APUState) -> str:
     diagnostic_text = ', '.join(state.diagnostics) if state.diagnostics else 'None'
     warning_text = ', '.join(state.warnings) if state.warnings else 'No active monitored warnings'
     time = state.timestamp.isoformat() if state.timestamp else 'No replay data yet'
+    ml_html = '<h3>ML predictions</h3><p>Awaiting model results</p>'
+    if ml is not None:
+        consensus = ml['consensus']
+        summary = ('Warming up' if not consensus['ready'] else
+                   'Anomaly detected' if consensus['final_anomaly'] else 'No consensus anomaly')
+        matching = ('Matches current sensor snapshot' if ml['matches_snapshot'] else
+                    'Prediction is for a different sensor snapshot')
+        rows = []
+        for name, row in ml['models'].items():
+            label = 'Warming up' if not row['ready'] else 'Anomaly' if row['is_anomaly'] else 'Normal'
+            rows.append(f'<div class="pill">{text(name)}: {text(label)}</div>')
+        ml_html = (f"<h3>Latest ML prediction · {text(ml['timestamp'])}</h3><p>{text(matching)}</p>"
+                   f"<p>{text(summary)} · agreement: {text(consensus['severity'])}</p>"
+                   f'<div class="stats">{"".join(rows)}</div>')
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
       body{{margin:0;background:#0f172a;color:#ecf3fa;font:15px system-ui,Arial,sans-serif}}
       .wrap{{padding:22px;max-width:920px;margin:auto}}
@@ -61,4 +75,5 @@ def render_apu_html(state: APUState) -> str:
       <text class="reading" x="792" y="173">LPS: {text(number('LPS',''))}</text>
       <text x="20" y="274" fill="#ffd08a" font-size="15">Warnings: {text(warning_text)}</text>
     </svg><p class="sub">Diagnostics: {text(diagnostic_text)} (observed duration: {state.uncertain_loaded_duration_s:.0f} seconds). Provisional observations, not fault diagnoses.</p><p class="sub">Blue lines indicate conceptual compressed-air flow. Grey indicates off or unknown; green indicates an operating compressor; amber means an active monitored warning.</p>
+    {ml_html}
     </main></body></html>'''

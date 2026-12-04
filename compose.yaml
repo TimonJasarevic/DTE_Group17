@@ -29,3 +29,27 @@ services:
     depends_on:
       mosquitto:
         condition: service_healthy
+
+  ml:
+    build: .
+    command: python -m ml.mqtt_interface
+    environment:
+      MQTT_HOST: mosquitto
+    volumes:
+      - ./ml/models:/app/ml/models:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+  twin:
+    build: .
+    command: python -m src.twin_consumer
+    environment:
+      MQTT_HOST: mosquitto
+      TWIN_PREVIEW_DIR: /app/output/student2/live
+    volumes:
+      - ./data:/app/data:ro
+      - ./output:/app/output
+    depends_on:
+      mosquitto:
+        condition: service_healthy

@@ -105,6 +105,7 @@ def main():
         pub.send(c.CLOCK_TOPIC, clock, qos=1, retain=True)
 
     status = c.STATUS_WARMUP if warmup_rows else c.STATUS_RUNNING
+    send_clock(status, df.iloc[0][c.TIMESTAMP_COLUMN].strftime(ISO), first_seq)
     t0 = None
     last_clock = last_log = 0.0
     late = 0

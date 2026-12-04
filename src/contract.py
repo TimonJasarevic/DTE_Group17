@@ -44,6 +44,7 @@ SENSOR_WILDCARD = ROOT + "/apu/sensor/+"
 SNAPSHOT_TOPIC = ROOT + "/apu/snapshot"         # one message per row, all 16 values
 CLOCK_TOPIC = ROOT + "/replay/clock"            # retained, ~1 Hz wall clock + status changes
 GAP_TOPIC = ROOT + "/replay/gap"                # one message per compressed gap
+ML_ANOMALY_TOPIC = ROOT + "/ml/anomalies"      # timestamped model results, not retained
 TWIN_STATE_TOPIC = ROOT + "/twin/state"         # retained, published by the twin engine
 FIDELITY_TOPIC = ROOT + "/fidelity/temporal"    # retained, published by the fidelity monitor
 

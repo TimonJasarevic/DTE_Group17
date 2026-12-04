@@ -119,6 +119,7 @@ class TwinProcessor:
         self.last_seq = None
         self.last_ts = None
         self.last_result = None
+        self.latest_ml = None
 
     def process(self, payload: Mapping[str, Any]) -> dict | None:
         ts, seq, values = normalize_snapshot(payload, self.offset)
@@ -144,4 +145,31 @@ class TwinProcessor:
             'note': 'Digital shadow state, not verified equipment fault diagnosis',
         }
         self.last_seq, self.last_ts, self.last_result = seq, ts, result
+        result['ml'] = self._ml_state()
         return result
+
+    def process_ml(self, payload):
+        """Keep one timestamped prediction; do not attach it as a new sensor reading."""
+        timestamp = parse_replay_time(payload['timestamp'], self.offset)
+        seq = payload['seq']
+        if type(seq) is not int or seq < 0:
+            raise ValueError('ML result needs nonnegative integer seq')
+        if self.last_result is None or seq > self.last_seq or timestamp > self.last_ts:
+            return None
+        if (seq == self.last_seq) != (timestamp == self.last_ts):
+            raise ValueError('ML sequence/time mismatch')
+        if self.latest_ml is not None:
+            if seq <= self.latest_ml['seq']:
+                return None
+            if timestamp <= parse_replay_time(self.latest_ml['timestamp'], self.offset):
+                raise ValueError('ML sequence/time mismatch')
+        self.latest_ml = payload
+        self.last_result = dict(self.last_result, ml=self._ml_state())
+        return self.last_result
+
+    def _ml_state(self):
+        if self.latest_ml is None:
+            return None
+        matches = (self.latest_ml['seq'] == self.last_seq and
+                   parse_replay_time(self.latest_ml['timestamp'], self.offset) == self.last_ts)
+        return dict(self.latest_ml, matches_snapshot=matches)

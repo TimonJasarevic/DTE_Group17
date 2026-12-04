@@ -1,7 +1,7 @@
 """Student 2 MQTT integration with Student 1's snapshot/clock contract.
 
 Run: python src/twin_consumer.py (Docker Compose uses MQTT_HOST=mosquitto).
-Consumes only metropt/apu/snapshot; does not overwrite Student 1 replay.
+Consumes metropt/apu/snapshot and ML predictions; does not overwrite Student 1 replay.
 Publishes retained metropt/twin/state. Optionally writes HTML/RDF previews.
 """
 import json
@@ -12,10 +12,16 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-import contract as c
-from twin_adapter import TwinProcessor
-from apu_visualization import render_apu_html
-from knowledge_graph import APUKnowledgeGraph
+if __package__:
+    from . import contract as c
+    from .twin_adapter import TwinProcessor
+    from .apu_visualization import render_apu_html
+    from .knowledge_graph import APUKnowledgeGraph
+else:
+    import contract as c
+    from twin_adapter import TwinProcessor
+    from apu_visualization import render_apu_html
+    from knowledge_graph import APUKnowledgeGraph
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 LOG = logging.getLogger('twin-consumer')
@@ -57,8 +63,8 @@ class TwinSubscriber:
         if reason_code.is_failure:
             LOG.error('MQTT connection refused: %s', reason_code)
             return
-        client.subscribe([(c.SNAPSHOT_TOPIC, 0), (c.CLOCK_TOPIC, 1)])
-        LOG.info('Subscribed to %s and %s', c.SNAPSHOT_TOPIC, c.CLOCK_TOPIC)
+        client.subscribe([(c.SNAPSHOT_TOPIC, 0), (c.CLOCK_TOPIC, 1), (c.ML_ANOMALY_TOPIC, 1)])
+        LOG.info('Subscribed to %s, %s and %s', c.SNAPSHOT_TOPIC, c.CLOCK_TOPIC, c.ML_ANOMALY_TOPIC)
 
     def on_disconnect(self, client, userdata, disconnect_flags, reason_code, properties):
         if reason_code:
@@ -72,23 +78,28 @@ class TwinSubscriber:
                 if self.latest_status in (c.STATUS_FINISHED, c.STATUS_STOPPED) and self.processor.last_result:
                     self.publish(self.processor.last_result, force=True)
                 return
-            if message.topic != c.SNAPSHOT_TOPIC:
+            if message.topic == c.ML_ANOMALY_TOPIC:
+                result = self.processor.process_ml(payload)
+            elif message.topic == c.SNAPSHOT_TOPIC:
+                result = self.processor.process(payload)
+            else:
                 return
-            result = self.processor.process(payload)
             if result is None:
                 return
             signature = (result['mode'], result['health'], tuple(result['warnings']),
                          tuple(result['diagnostics']), tuple(result['drift']['alerts']))
             now = time.monotonic()
-            if now - self.last_published >= self.publish_interval or signature != self.last_signature:
+            if (message.topic == c.ML_ANOMALY_TOPIC or now - self.last_published >= self.publish_interval
+                    or signature != self.last_signature):
                 self.publish(result)
                 self.last_published = now
                 self.last_signature = signature
-            if self.write_preview and now - self.last_preview >= self.preview_interval:
+            final_ml = message.topic == c.ML_ANOMALY_TOPIC and result['ml']['matches_snapshot']
+            if self.write_preview and (now - self.last_preview >= self.preview_interval or final_ml):
                 self.output.mkdir(parents=True, exist_ok=True)
                 # HTML is an output artifact; browser needs refresh, not continuously connected.
                 path = self.output / 'apu_schematic.html'
-                html = render_apu_html(self.processor.engine.current_state())
+                html = render_apu_html(self.processor.engine.current_state(), result['ml'])
                 html = html.replace('<head>', '<head><meta http-equiv="refresh" content="2">', 1)
                 path.write_text(html, encoding='utf-8')
                 if self.graph:
