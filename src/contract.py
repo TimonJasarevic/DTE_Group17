@@ -46,6 +46,8 @@ CLOCK_TOPIC = ROOT + "/replay/clock"            # retained, ~1 Hz wall clock + s
 GAP_TOPIC = ROOT + "/replay/gap"                # one message per compressed gap
 TWIN_STATE_TOPIC = ROOT + "/twin/state"         # retained, published by the twin engine
 FIDELITY_TOPIC = ROOT + "/fidelity/temporal"    # retained, published by the fidelity monitor
+ML_TOPIC = ROOT + "/ml/anomaly"                 # Role 3: ml.mqtt_interface.localization_payload() as JSON
+DATA_DRIFT_TOPIC = ROOT + "/ml/data_drift/dv_pressure"  # data-drift result (ml/dv_pressure_drift_consumer.py)
 
 
 def sensor_topic(channel: str) -> str:

@@ -29,3 +29,16 @@ services:
     depends_on:
       mosquitto:
         condition: service_healthy
+
+  dashboard:
+    build: .
+    command: >
+      streamlit run src/dashboard.py --server.address=0.0.0.0 --server.port=8501
+      --server.headless=true --browser.gatherUsageStats=false
+    environment:
+      MQTT_HOST: mosquitto
+    ports:
+      - "8501:8501"   # open http://localhost:8501 in your browser
+    depends_on:
+      mosquitto:
+        condition: service_healthy

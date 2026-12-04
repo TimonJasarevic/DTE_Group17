@@ -1,0 +1,33 @@
+{
+  "replay": {
+    "start": "2022-02-28T20:00:00",
+    "end": "2022-02-28T22:00:00",
+    "speed": 1000.0,
+    "status": "finished"
+  },
+  "sensor_fidelity": {
+    "rows_received": 9001,
+    "rows_missing": 0,
+    "duplicates": 0,
+    "out_of_order": 0,
+    "rows_with_incomplete_sensor_messages": 0,
+    "rows_not_matching_dataset": 0
+  },
+  "temporal_fidelity": {
+    "timed_rows": 7201,
+    "scheduling_error_ms": {
+      "p50": 0.09,
+      "p95": 0.17,
+      "p99": 0.18,
+      "max": 2.83
+    },
+    "delivery_lag_ms": {
+      "p50": 2.52,
+      "p95": 3.24,
+      "p99": 3.35,
+      "max": 19.91
+    },
+    "rows_more_than_100ms_late": 0,
+    "compressed_gaps": 0
+  }
+}
