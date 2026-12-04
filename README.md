@@ -26,7 +26,9 @@ uv sync
 ## Running the digital shadow
 
 ### One-time preparation
-1. Download the MetroPT dataset (https://doi.org/10.5281/zenodo.6854240) and put the CSV at `data/dataset_train.csv`.
+1. Download the MetroPT dataset from Zenodo (https://doi.org/10.5281/zenodo.6854240). Use the file
+   `dataset_train.csv` (1.6 GB, January-June 2022), **not** `MetroPT2.csv` (a later period), and put it at
+   `data/dataset_train.csv`.
 2. Install the Python dependencies: `uv sync`
 3. Convert the CSV to a fast Parquet file (~10 s): `uv run python src/prepare_data.py`
 4. Train the ML models on January data only (~10 s): `uv run python -m ml.train`
@@ -36,17 +38,17 @@ uv sync
 ```bash
 docker compose up --build
 ```
-This starts six services: the MQTT broker (`mosquitto`), the historical replay (`replay`), the twin engine
+(Docker must be running; the first build takes a few minutes.) This starts six services: the MQTT broker (`mosquitto`), the historical replay (`replay`), the twin engine
 (`twin`, state machine + ontology), anomaly detection (`ml`), data-drift monitoring (`drift`) and the
 dashboard. Then open the dashboard at http://localhost:8501. The default replay shows 28 Feb 2022 21:30 to 23:30
 at 30x speed (~4 minutes): normal operation, then the first reported failure (air leak in the air dryer,
-reported from 21:53). For a fresh run, always restart everything: `docker compose down`, then `docker compose up`.
-Keep the replay speed at 30x or lower: the ML scores at most ~60 snapshots per second, and the dashboard
+reported from 21:53). To replay again, leave everything running and restart only the replay:
+`docker compose up replay` (all services reset themselves for the new run). Keep the replay speed at 30x or lower: the ML scores at most ~60 snapshots per second, and the dashboard
 shows whether it is keeping up.
 
-Replay settings can be changed from the shell, for example:
+Replay settings can be changed from the shell, for example the second reported failure (air leak, 23 Mar 14:54-15:24):
 ```bash
-REPLAY_START=2022-03-23T12:00:00 REPLAY_END=2022-03-23T16:00:00 REPLAY_SPEED=120 docker compose up
+REPLAY_START=2022-03-23T14:00:00 REPLAY_END=2022-03-23T16:00:00 REPLAY_SPEED=30 docker compose up replay
 ```
 All settings are listed at the top of `src/replay.py`. Every reading is published at
 t0 + (T - T0) / speed (T0 = start of the chosen window). For demos only, `COMPRESS_GAPS=1` shortens
