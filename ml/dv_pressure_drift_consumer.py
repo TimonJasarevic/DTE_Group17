@@ -52,8 +52,8 @@ class DriftConsumer:
                 if info.rc!=mqtt.MQTT_ERR_SUCCESS:
                     LOG.warning('Publish not queued: %s',info.rc)
                 if result['status']=='evaluated':
-                    LOG.info('DV_pressure residual mean=%.4f bar threshold=%.4f drift=%s',
-                             result['rolling_adjusted_mean_bar'],result['threshold_abs_adjusted_mean_bar'],result['drift_detected'])
+                    LOG.info('DV_pressure residual mean=%.4f bar threshold=%.4f drift=%s checks=%s',
+                             result['rolling_adjusted_mean_bar'],result['threshold_abs_adjusted_mean_bar'],result['drift_detected'],result['triggered_checks'])
         except (KeyError,ValueError,TypeError) as error:
             LOG.warning('Rejected invalid snapshot: %s',error)
         except Exception:
