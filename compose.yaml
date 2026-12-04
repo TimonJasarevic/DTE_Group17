@@ -1,22 +1,32 @@
+# The whole digital shadow in one file:  docker compose up --build
+# Then open http://localhost:8501 for the dashboard.
+#
+#   replay ──► mosquitto (MQTT broker) ──► twin, ml, drift ──► mosquitto ──► dashboard
+#
+# Before the first run (once): data/dataset_train.csv in place, then
+#   uv run python src/prepare_data.py                    -> data/metropt.parquet (replay)
+#   uv run python -m ml.train                            -> ml/models/ (ML service; skip if models are committed)
+# (The drift baseline config/data_drift/dv_pressure_baseline.json is in the repo.)
+
 services:
-  mosquitto:
+  mosquitto:            # the MQTT broker: every other service talks only to this
     image: eclipse-mosquitto:2
     ports:
       - "1883:1883"
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-    healthcheck:
+    healthcheck:        # the others wait until the broker really answers
       test: ["CMD", "mosquitto_sub", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "3"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  replay:
+  replay:               # Role 1: plays the dataset back as live sensor data
     build: .
     command: python src/replay.py
     environment:
       MQTT_HOST: mosquitto
-      # Override any of these in the shell, e.g.  REPLAY_SPEED=120 docker compose up
+      # Override in the shell, e.g.  REPLAY_SPEED=120 docker compose up
       REPLAY_START: ${REPLAY_START:-2022-02-28T18:00:00}
       REPLAY_END: ${REPLAY_END:-2022-03-01T02:00:00}
       REPLAY_SPEED: ${REPLAY_SPEED:-60}
@@ -30,8 +40,52 @@ services:
     depends_on:
       mosquitto:
         condition: service_healthy
+      twin:
+        condition: service_started   # start listeners first, so they see the whole run
+      ml:
+        condition: service_started
+      drift:
+        condition: service_started
+      dashboard:
+        condition: service_started
 
-  dashboard:
+  twin:                 # Role 2: state machine + ontology -> metropt/twin/state
+    build: .
+    command: python -m src.twin_consumer
+    environment:
+      MQTT_HOST: mosquitto
+      TWIN_PREVIEW_DIR: /app/output/student2/live
+    volumes:
+      - ./data:/app/data:ro
+      - ./output:/app/output
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+  ml:                   # Role 3: Isolation Forest scoring -> metropt/ml/anomalies
+    build: .
+    command: python -m ml.mqtt_interface
+    environment:
+      MQTT_HOST: mosquitto
+    volumes:
+      - ./ml/models:/app/ml/models:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+  drift:                # data drift on DV_pressure -> metropt/ml/data_drift/dv_pressure
+    build: .
+    command: python ml/dv_pressure_drift_consumer.py
+    environment:
+      MQTT_HOST: mosquitto
+      DV_DRIFT_CONFIG: config/data_drift/dv_pressure_baseline.json
+    volumes:
+      - ./config/data_drift:/app/config/data_drift:ro
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+
+  dashboard:            # Role 1: live view of everything above
     build: .
     command: >
       streamlit run src/dashboard.py --server.address=0.0.0.0 --server.port=8501

@@ -29,12 +29,16 @@ uv sync
 1. Download the MetroPT dataset (https://doi.org/10.5281/zenodo.6854240) and put the CSV at `data/dataset_train.csv`.
 2. Install the Python dependencies: `uv sync`
 3. Convert the CSV to a fast Parquet file (~10 s): `uv run python src/prepare_data.py`
+4. Train the ML models on January data only (~10 s): `uv run python -m ml.train`
+   (the data-drift baseline is already in `config/data_drift/`)
 
 ### Start everything
 ```bash
 docker compose up --build
 ```
-Then open the dashboard at http://localhost:8501. The default replay shows 28 Feb 2022 18:00 to 1 Mar 02:00
+This starts six services: the MQTT broker (`mosquitto`), the historical replay (`replay`), the twin engine
+(`twin`, state machine + ontology), anomaly detection (`ml`), data-drift monitoring (`drift`) and the
+dashboard. Then open the dashboard at http://localhost:8501. The default replay shows 28 Feb 2022 18:00 to 1 Mar 02:00
 at 60x speed (~8 minutes), including the first reported failure (air leak in the air dryer, 21:53).
 
 Replay settings can be changed from the shell, for example:
