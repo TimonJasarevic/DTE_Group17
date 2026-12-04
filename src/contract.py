@@ -94,9 +94,9 @@ STATUS_STOPPED = "stopped"    # interrupted (Ctrl+C or docker stop)
 # This is ground truth for EVALUATION only. The twin itself never gets to see it.
 FAILURES = [
     {"id": 1, "start": "2022-02-28T21:53:00", "end": "2022-03-01T02:00:00",
+     "label": "Air leak in the downstream pneumatic system"},
+    {"id": 2, "start": "2022-03-24T14:54:00", "end": "2022-03-24T15:24:00",
      "label": "Air leak in the air dryer"},
-    {"id": 2, "start": "2022-03-23T14:54:00", "end": "2022-03-23T15:24:00",
-     "label": "Air leak in clients"},
     {"id": 3, "start": "2022-05-30T12:00:00", "end": "2022-06-02T06:18:00",
      "label": "Oil leak in the compressor"},
 ]

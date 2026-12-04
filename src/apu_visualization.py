@@ -13,7 +13,7 @@ except ImportError:
     from state_model import APUState
 
 
-def render_apu_html(state: APUState, ml: dict | None = None) -> str:
+def render_apu_html(state: APUState, ml: dict | None = None, *, show_ml_details: bool = True) -> str:
     def text(value: object) -> str:
         return escape(str(value))
 
@@ -43,6 +43,22 @@ def render_apu_html(state: APUState, ml: dict | None = None) -> str:
         ml_html = (f"<h3>Latest ML prediction · {text(ml['timestamp'])}</h3><p>{text(matching)}</p>"
                    f"<p>{text(summary)} · agreement: {text(consensus['severity'])}</p>"
                    f'<div class="stats">{"".join(rows)}</div>')
+    def panel_style(model, default='#77a7ca'):
+        critical = (ml is not None and ml['consensus']['ready'] and
+                    ml['consensus']['severity'] == 'Critical' and
+                    ml['models'].get(model, {}).get('rolling_is_anomaly'))
+        if critical:
+            dashed = '' if ml.get('matches_snapshot') else ';stroke-dasharray:6 4'
+            return f'stroke:#f85149;fill:#45232a;stroke-width:3{dashed}'
+        return f'stroke:{default}'
+
+    system_sensors = [('TP24', 'bar'), ('H14', 'bar'), ('COMP', ''), ('DV_electric', ''),
+                      ('MPG', ''), ('Pressure_switch', ''), ('Oil_Level', ''), ('Caudal_impulses', '')]
+    system_readings = ''.join(
+        f'<text class="reading" x="{125 + (i % 4) * 210}" y="{50 + (i // 4) * 23}">{text(sensor)}: {text(number(sensor, unit))}</text>'
+        for i, (sensor, unit) in enumerate(system_sensors))
+    if not show_ml_details:
+        ml_html = ''
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
       body{{margin:0;background:#0f172a;color:#ecf3fa;font:15px system-ui,Arial,sans-serif}}
       .wrap{{padding:22px;max-width:920px;margin:auto}}
@@ -55,11 +71,15 @@ def render_apu_html(state: APUState, ml: dict | None = None) -> str:
     </style></head><body><main class="wrap">
     <h2>MetroPT · APU component view</h2><div class="sub">Historical replay time: {text(time)} — conceptual schematic, not to scale</div>
     <div class="stats"><div class="pill">Compressor: <b>{text(mode)}</b></div><div class="pill">Monitored warnings: <b>{text(health)}</b></div><div class="pill">Dryer tower: <b>{text(tower)}</b></div></div>
-    <svg viewBox="0 0 890 310" role="img" aria-label="Compressor feeds air dryer, pneumatic panel, and reservoirs">
+    <svg viewBox="0 0 890 410" role="img" aria-label="Independent System panel above compressor, air dryer, pneumatic panel, and reservoirs">
+      <rect id="system-panel" x="20" y="5" width="855" height="100" rx="15" class="box" style="{panel_style('system')}"/>
+      <text class="label" x="445" y="28">System</text>
+      {system_readings}
+      <g transform="translate(0 100)">
       <path class="pipe" d="M190 135 H270 M460 135 H510 M680 135 H710"/>
-      <rect x="20" y="60" width="170" height="155" rx="15" class="box" style="stroke:{compressor_color}"/>
-      <rect x="270" y="60" width="190" height="155" rx="15" class="box"/>
-      <rect x="510" y="60" width="170" height="155" rx="15" class="box"/>
+      <rect x="20" y="60" width="170" height="155" rx="15" class="box" style="{panel_style('compressor', compressor_color)}"/>
+      <rect x="270" y="60" width="190" height="155" rx="15" class="box" style="{panel_style('air_dryer')}"/>
+      <rect x="510" y="60" width="170" height="155" rx="15" class="box" style="{panel_style('pneumatic_panel')}"/>
       <rect x="710" y="60" width="165" height="155" rx="15" class="box" style="stroke:{reservoir_color}"/>
       <text class="label" x="105" y="106">Compressor</text>
       <text class="reading" x="105" y="144">Current: {text(number('Motor_Current','A'))}</text>
@@ -74,6 +94,7 @@ def render_apu_html(state: APUState, ml: dict | None = None) -> str:
       <text class="reading" x="792" y="144">{text(number('Reservoirs','bar'))}</text>
       <text class="reading" x="792" y="173">LPS: {text(number('LPS',''))}</text>
       <text x="20" y="274" fill="#ffd08a" font-size="15">Warnings: {text(warning_text)}</text>
+      </g>
     </svg><p class="sub">Diagnostics: {text(diagnostic_text)} (observed duration: {state.uncertain_loaded_duration_s:.0f} seconds). Provisional observations, not fault diagnoses.</p><p class="sub">Blue lines indicate conceptual compressed-air flow. Grey indicates off or unknown; green indicates an operating compressor; amber means an active monitored warning.</p>
     {ml_html}
     </main></body></html>'''

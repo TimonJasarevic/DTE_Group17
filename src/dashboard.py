@@ -56,7 +56,7 @@ SEVERITY_COLOURS = {"Normal": GREEN, "Weak": YELLOW, "Medium": ORANGE, "Critical
 LINE_COLOURS = ["#6aa9ff", "#4fd1c5", "#b794f4", "#a0aec0", "#90cdf4"]
 # ML models: the system model (looks at everything) strongest, air dryer (never flags) muted.
 MODEL_COLOURS = {"system": "#b794f4", "compressor": "#6aa9ff", "pneumatic_panel": "#4fd1c5", "air_dryer": "#64748b"}
-TOP_PANEL_HEIGHT = 400  # the three top panels get the same height, so they line up
+TOP_PANEL_HEIGHT = 480  # the three top panels get the same height, so they line up
 
 
 class LiveData:
@@ -177,12 +177,31 @@ class LiveData:
         self.twin = new
 
     def update_ml(self, new):
+        timestamp = pd.to_datetime(new["timestamp"], utc=True)
+        seq = new["seq"]
+        if type(seq) is not int or seq < 0 or pd.isna(timestamp):
+            raise ValueError("ML result needs a valid timestamp and nonnegative integer seq")
+        if not self.rows:
+            return
+        snapshot_time = pd.to_datetime(self.rows[-1][0], utc=True)
+        if seq > self.last_seq or timestamp > snapshot_time:
+            return  # No buffering of predictions ahead of the sensor stream.
+        if (seq == self.last_seq) != (timestamp == snapshot_time):
+            raise ValueError("ML sequence/time mismatch")
         old = self.ml or {}
+        if old:
+            if seq <= old["seq"]:
+                return
+            if timestamp <= pd.to_datetime(old["timestamp"], utc=True):
+                raise ValueError("ML sequence/time mismatch")
         new_consensus = new.get("consensus") or {}
         old_consensus = old.get("consensus") or {}
-        if new_consensus.get("ready") and new_consensus.get("severity") != old_consensus.get("severity"):
+        if new_consensus.get("ready") and any(new_consensus.get(key) != old_consensus.get(key)
+                                              for key in ("severity", "final_anomaly")):
             severity = new_consensus["severity"]
-            self.log(new["timestamp"], f"ML verdict: {severity}", SEVERITY_COLOURS.get(severity, GREY))
+            verdict = "Anomaly detected" if new_consensus["final_anomaly"] else "No consensus anomaly"
+            self.log(new["timestamp"], f"ML: {verdict} · agreement: {severity}",
+                     SEVERITY_COLOURS.get(severity, GREY) if new_consensus["final_anomaly"] else GREEN)
         self.ml = new
         self.ml_rows.append((new["timestamp"], new))
         if len(self.ml_rows) > CHART_HISTORY:
@@ -207,9 +226,13 @@ class LiveData:
     def copy(self):
         """A snapshot of everything, so the page draws one consistent picture."""
         with self.lock:
+            ml = dict(self.ml) if self.ml is not None else None
+            if ml is not None:
+                ml["matches_snapshot"] = bool(self.rows and ml["seq"] == self.last_seq and
+                    pd.to_datetime(ml["timestamp"], utc=True) == pd.to_datetime(self.rows[-1][0], utc=True))
             return {
                 "connected": self.connected, "clock": self.clock, "twin": self.twin,
-                "ml": self.ml, "drift": self.drift, "last_gap": self.last_gap,
+                "ml": ml, "drift": self.drift, "last_gap": self.last_gap,
                 "rows": list(self.rows), "ml_rows": list(self.ml_rows), "events": list(self.events),
                 "received": self.received, "missing": self.missing, "duplicates": self.duplicates,
                 "scheduling_errors_ms": list(self.scheduling_errors_ms[-5000:]),
@@ -296,12 +319,14 @@ def style_chart(fig, height, legend=True):
                       plot_bgcolor="rgba(0,0,0,0)", font=dict(size=10, color=MUTED),
                       margin=dict(l=4, r=4, t=24, b=4), showlegend=legend, hovermode="x unified",
                       legend=dict(orientation="h", x=0, y=1.0, yanchor="bottom", font=dict(size=10, color="#9aa7b8")),
-                      uirevision="keep")  # keeps your zoom when the chart refreshes
+                      transition=dict(duration=0), uirevision="keep")  # keeps your zoom when the chart refreshes
     fig.update_xaxes(tickformat="%H:%M", gridcolor="rgba(255,255,255,0.05)", zeroline=False, showline=False)
     fig.update_yaxes(gridcolor="rgba(255,255,255,0.05)", zeroline=False, showline=False)
 
 
 def show_chart(fig, key):
+    for trace in fig.data:
+        trace.uid = f"{key}:{trace.name}"
     st.plotly_chart(fig, key=key, config={"displayModeBar": False})  # no toolbar, keeps it clean
 
 
@@ -371,7 +396,7 @@ def show_top_bar(data):
         failure = failure_at(clock["replay_ts"])
         if failure:
             # Ground truth from the maintenance reports. The twin itself never sees this.
-            parts.append(badge(f"⚑ reported failure: {failure['label'].lower()} · ground truth, not seen by the twin", RED))
+            parts.append(badge(f"⚑ Reported failure interval: {failure['label'].lower()}", RED))
         parts.append(badge(f"{nice(status)} · {clock['speed']:g}×", status_colour))
         parts.append(f'<span style="font-size:1.35rem;font-weight:600;letter-spacing:-0.01em">'
                      f'{clock["replay_ts"][11:19]}</span> <span style="color:{MUTED};font-size:0.8rem">'
@@ -386,11 +411,18 @@ def show_verdict(twin, ml):
         consensus = ml.get("consensus", {}) if ml else {}
         if consensus.get("ready"):
             severity = consensus["severity"]
-            ml_value = status_value(severity, SEVERITY_COLOURS.get(severity, GREY), size="1.55rem")
-            ml_note = f"{consensus['score']} of 4 models agree"
+            anomaly = consensus["final_anomaly"]
+            ml_value = status_value("Anomaly detected" if anomaly else "No consensus anomaly",
+                                    SEVERITY_COLOURS.get(severity, GREY) if anomaly else GREEN, size="1.55rem")
+            ml_note = f"Agreement: {severity} · {consensus['score']} of {len(ml['models'])} models"
         else:
             ml_value = status_value("Warming up" if ml else "—", GREY, size="1.55rem")
             ml_note = "needs 30 min of data" if ml else ""
+        if ml:
+            match = "Matches current sensor snapshot" if ml.get("matches_snapshot") else "Prediction is for a different sensor snapshot"
+            match_label = "Snapshot: matches" if ml.get("matches_snapshot") else "Snapshot: different"
+            ml_note += (f"<br>{ml['timestamp']}"
+                        f'<span title="{match}" style="display:block;white-space:nowrap">{match_label}</span>')
         mode = twin["mode"] if twin else None
         health = twin["health"] if twin else None
         tower = twin["active_dryer_tower"] if twin else None
@@ -406,10 +438,10 @@ def show_verdict(twin, ml):
         ]
         st.markdown('<div style="display:grid;grid-template-columns:1.3fr 1fr 1fr 0.7fr;gap:10px;margin-bottom:4px">'
                     + "".join(items) + "</div>", unsafe_allow_html=True)
-        show_component_view(twin)
+        show_component_view(twin, ml)
 
 
-def show_component_view(twin):
+def show_component_view(twin, ml=None):
     if not HAVE_COMPONENT_VIEW:
         st.caption("Component view not available (src/apu_visualization.py is missing).")
         return
@@ -429,11 +461,13 @@ def show_component_view(twin):
         diagnostics=tuple(twin["diagnostics"]),
         uncertain_loaded_duration_s=twin["diagnostic_duration_s"] or 0.0,
     )
-    html = render_apu_html(state)
-    # Its built-in "ML predictions" box is left out: the ML has its own panel on this page.
-    html = html.replace("<h3>ML predictions</h3><p>Awaiting model results</p>", "")
+    # Match highlighting against the physical readings displayed in this schematic.
+    if ml is not None:
+        ml = dict(ml, matches_snapshot=(ml.get("matches_snapshot", False) and ml["seq"] == twin["seq"] and
+                  pd.to_datetime(ml["timestamp"], utc=True) == pd.to_datetime(twin["ts"], utc=True)))
+    html = render_apu_html(state, ml, show_ml_details=False)
     html = html.replace("</style>", COMPONENT_VIEW_STYLE + "</style>", 1)
-    st.iframe(html, height=290)
+    st.iframe(html, height=330)
 
 
 def show_ml(ml_rows, ml, rows):
@@ -464,7 +498,7 @@ def show_ml(ml_rows, ml, rows):
 
         # Is the ML keeping up? Compare its latest data time with the latest sensor data time.
         if rows:
-            behind = (pd.Timestamp(rows[-1][0]) - pd.Timestamp(ml["timestamp"])).total_seconds()
+            behind = (pd.to_datetime(rows[-1][0], utc=True) - pd.to_datetime(ml["timestamp"], utc=True)).total_seconds()
             if behind <= 5:
                 st.markdown(f'<div class="kpi-note">{badge("live", GREEN)} &nbsp;ML is keeping up with the sensors</div>',
                             unsafe_allow_html=True)
